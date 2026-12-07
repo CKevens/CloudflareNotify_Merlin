@@ -9,7 +9,7 @@
 插件本身是一个标准的 ASUSGO softcenter 包，纯脚本实现，不内置任何二进制、不依赖 Entware / opkg。它提供三种推送入口：
 
 - **Web 页手动发送 / 测试通知**：在插件页面填标题、内容即可发一条。
-- **事件触发**：WAN 上线 / 掉线、WAN IP 变化、开机，由内置看门狗每分钟轮询，状态**翻转才推送一次**，不刷屏。
+- **事件告警**：WAN 上线/掉线、公网 IP 变化、互联网不可达、网关不可达、设备上下线/陌生 MAC/IP 变化、CPU/内存/存储阈值、Tailscale 断开、路由器重启、通知连续失败与恢复——按需开启，状态**翻转才推送一次**，不刷屏。轻量项每分钟检查，ping/arp/Tailscale 等重量项按可配间隔（默认 5 分钟）探测。
 - **对外发送接口**：任意路由器脚本、cron 任务或事件钩子，都能通过一条命令或 source 一个模块推送消息——这是它作为“通用推送插件”的核心价值。
 
 设计上参考了同固件的 `Cloudflare_Tunnels_Merlin` 的 sender 范式，以及 serverChan 插件的推送配置、触发时机、消息格式与日志反馈机制，并针对 386.7_2 的特点做了适配（详见“兼容性”）。
@@ -19,8 +19,9 @@
 ```
 路由器事件 / 脚本  ──调用──>  cfnotify_config.sh send   ──┐
 Web 手动发送        ──POST /_api/──>  flag=8              ──┤
-看门狗(check,每分钟)  ──WAN/IP 状态翻转判定──>            ──┼─> cfnotify_sender.sh
-                                                          ──┘        │
+看门狗(check,每分钟)  ──WAN/IP/负载/uptime 轻量判定──>     ──┼─> cfnotify_sender.sh
+重量探测(每 N 分钟)    ──ping/arp/Tailscale/设备──>         ──┤        │
+过滤链(级别→静默→去重→风暴→历史)                          ──┘        │
                                               curl -G --data-urlencode
                                                           │
                                         https://<端点>/send?token=...
@@ -46,7 +47,9 @@ Web 手动发送        ──POST /_api/──>  flag=8              ──┤
 | SEND_TOKEN | Cloudflare Notify 的发送密钥，留空不推送 |
 | 发送端点 | 默认 `https://ntfy.588816.xyz/send`；自建服务改填 `https://你的域名/send` |
 | 默认来源标识 | 消息 `source` 字段默认值，如 `merlin-router` |
-| 事件触发 | WAN 上线/掉线、WAN IP 变化、开机通知三个开关 |
+| 事件触发 | WAN/IP/开机为常驻开关；互联网/网关/设备/性能/Tailscale/重启/通知失败为 v1.2 独立开关（默认全关，按需开启省资源） |
+| 探测间隔 | 重量探测（ping/arp/Tailscale/设备）默认每 5 分钟，可填 0 改为每分钟 |
+| 阈值告警 | 负载（1 分钟均值）、内存%、存储%、连续 N 次超阈才告警 |
 | 告警分级 | 最低推送级别（P1 严重 → P4 调试）、标题级别前缀、自定义类型映射 |
 | 降噪 | 连续异常阈值、静默时段、去重窗口、每分钟上限、恢复通告 |
 | 本机采集 | 负载/内存默认开；存储/在线设备/流量按需开（均只读本地，零网络开销） |
@@ -58,7 +61,7 @@ Web 手动发送        ──POST /_api/──>  flag=8              ──┤
 ### 3.2 命令行控制
 
 ```sh
-/koolshare/scripts/cfnotify_config.sh start|stop|restart|check|collect
+/koolshare/scripts/cfnotify_config.sh start|stop|restart|check|collect|probe
 /koolshare/scripts/cfnotify_config.sh silence <分钟>     # 临时免打扰，0=取消
 /koolshare/scripts/cfnotify_config.sh history [n]        # 查看最近 n 条推送历史
 /koolshare/scripts/cfnotify_config.sh stats              # 成功/失败/丢弃计数
@@ -66,6 +69,7 @@ Web 手动发送        ──POST /_api/──>  flag=8              ──┤
 
 - `check`：执行一次看门狗检查（cron 调用；无事件时不产生任何网络请求）。
 - `collect`：立即采集一次本机状态（负载/内存等），结果写入 `/tmp/cfnotify.status`。
+- `probe`：立即探测全部事件（忽略探测间隔），用于验证事件配置是否生效。
 
 ### 3.3 对外发送接口（核心）
 
@@ -141,7 +145,10 @@ CloudflareNotify_Merlin/
 │   ├── uninstall.sh                  # 卸载入口
 │   ├── scripts/
 │   │   ├── cfnotify_config.sh        # 服务/控制/看门狗/对外 send 接口
-│   │   └── cfnotify_sender.sh        # 公共发送模块（可被 source 复用）
+│   │   ├── cfnotify_sender.sh        # 公共发送模块（可被 source 复用）
+│   │   ├── cfnotify_filter.sh        # 过滤链：级别/静默/去重/风暴/历史/锁
+│   │   ├── cfnotify_collect.sh       # 本机状态采集（负载/内存/存储/设备/流量）
+│   │   └── cfnotify_events.sh        # 事件检测：互联网/网关/设备/性能/Tailscale/重启/通知失败
 │   ├── webs/Module_cfnotify.asp      # Web 管理页
 │   └── res/icon-cfnotify.png         # 菜单图标
 ├── examples/                         # 调用示例
@@ -153,12 +160,14 @@ CloudflareNotify_Merlin/
 
 | 源 | 目标 | 说明 |
 |----|------|------|
-| `scripts/*` | `/koolshare/scripts/*` | 服务脚本 + 发送模块 |
+| `scripts/*` | `/koolshare/scripts/*` | 服务脚本 + 发送/过滤/采集/事件模块 |
 | `webs/*` | `/koolshare/webs/*` | Web 页面 |
 | `res/*` | `/koolshare/res/*` | 图标 |
 | — | `/koolshare/init.d/S98cfnotify.sh` | 软链指向 config.sh，开机自启 |
 | — | `/tmp/upload/cfnotify_log.txt` | 运行日志 |
-| — | `/tmp/cfnotify.wan_state` / `.wan_ip` | 事件状态基线（翻转判定用） |
+| — | `/tmp/upload/cfnotify_history.log` | 推送历史（含 DROP_* 原因） |
+| — | `/tmp/cfnotify.wan_state` / `.wan_ip` | WAN/IP 状态基线（翻转判定用） |
+| — | `/tmp/cfnotify.net_state` / `.gw_state` / `.ts_state` / `.clients` / `.uptime` | 事件状态基线（全部 tmpfs，不写闪存） |
 
 ## 六、兼容性注意事项
 
