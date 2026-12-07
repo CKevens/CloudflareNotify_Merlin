@@ -43,7 +43,7 @@ NAME=cfnotify
 LOG_FILE=/tmp/upload/cfnotify_log.txt
 CRON_NAME=cfnotify_watchdog
 
-VERSION=1.2.2
+VERSION=1.2.3
 LOG_MAX_KB=${cfnotify_log_maxkb:-1024}
 
 # 事件状态基线文件（记录上次已知的 WAN/IP 状态，翻转才推送）
