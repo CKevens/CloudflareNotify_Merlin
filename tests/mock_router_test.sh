@@ -6,6 +6,7 @@
 # v1.0 回归：发送双重校验 / token 脱敏 / 参数分发 / 事件翻转 / 生命周期
 # v1.1 新增：T-A 级别 / T-B N-strikes / T-C 去重风暴 / T-D 静默 /
 #           T-F 历史 / T-G 锁 / T-I 采集
+# v1.2 新增：T-J 事件（互联网/网关/设备/性能/重启/通知失败）/ T-K 分频调度
 # 不修改真实系统，全部在临时目录内进行。
 #
 # 用法：sh tests/mock_router_test.sh
@@ -80,6 +81,7 @@ cat > "$ROOT/bin/nvram" <<'MOCK'
 case "$1" in
   wan0_ipaddr) printf '%s' "${MOCK_WAN_IP-192.168.1.100}" ;;
   wan0_state_t) printf '%s' "${MOCK_WAN_STATE-2}" ;;
+  gateway) printf '%s' "${MOCK_GATEWAY-192.168.1.1}" ;;
   *) printf '' ;;
 esac
 MOCK
@@ -101,6 +103,30 @@ cat > "$ROOT/bin/logger" <<'MOCK'
 echo "$*" >> "$MOCK_LOGGER_LOG"
 MOCK
 
+# ---- v1.2 mock ping：按 MOCK_PING_RESULT 返回 ----
+cat > "$ROOT/bin/ping" <<'MOCK'
+#!/bin/sh
+[ -n "${MOCK_PING_LOG:-}" ] && echo "$*" >> "$MOCK_PING_LOG"
+[ "${MOCK_PING_RESULT:-0}" = "0" ] && exit 0 || exit 1
+MOCK
+
+# ---- v1.2 mock wl assoclist：输出由 MOCK_WL_FILE 提供 ----
+cat > "$ROOT/bin/wl" <<'MOCK'
+#!/bin/sh
+[ "$1" = "assoclist" ] && [ -f "${MOCK_WL_FILE:-/nonexistent}" ] && cat "${MOCK_WL_FILE}"
+exit 0
+MOCK
+
+# ---- v1.2 mock pidof / ifconfig（Tailscale 回退探测）----
+cat > "$ROOT/bin/pidof" <<'MOCK'
+#!/bin/sh
+[ "${MOCK_TS_PROC:-0}" = "1" ] && exit 0 || exit 1
+MOCK
+cat > "$ROOT/bin/ifconfig" <<'MOCK'
+#!/bin/sh
+[ "${MOCK_TS_IF:-0}" = "1" ] && exit 0 || exit 1
+MOCK
+
 chmod 755 "$ROOT/bin"/*
 
 # base.sh mock（提供 http_response）
@@ -109,7 +135,7 @@ http_response(){ echo "{\"result\":\"$1\"}"; }
 MOCK
 
 # ---- 复制脚本并替换路径 /koolshare -> $ROOT/koolshare, /tmp/ -> $ROOT/tmp/ ----
-SCRIPTS="cfnotify_sender.sh cfnotify_config.sh cfnotify_filter.sh cfnotify_collect.sh"
+SCRIPTS="cfnotify_sender.sh cfnotify_config.sh cfnotify_filter.sh cfnotify_collect.sh cfnotify_events.sh"
 for s in $SCRIPTS; do
   sed -e "s|/koolshare|$ROOT/koolshare|g" -e "s|/tmp/|$ROOT/tmp/|g" \
     "$SRC/scripts/$s" > "$ROOT/koolshare/scripts/$s"
@@ -120,14 +146,17 @@ SENDER="$ROOT/koolshare/scripts/cfnotify_sender.sh"
 CONFIG="$ROOT/koolshare/scripts/cfnotify_config.sh"
 FILTER="$ROOT/koolshare/scripts/cfnotify_filter.sh"
 COLLECT="$ROOT/koolshare/scripts/cfnotify_collect.sh"
+EVENTS="$ROOT/koolshare/scripts/cfnotify_events.sh"
 
 # 公共环境变量
 export MOCK_DB_FILE="$ROOT/dbus.db"
 export MOCK_CRON_LOG="$ROOT/cron.log"
 export MOCK_LOGGER_LOG="$ROOT/logger.log"
 export MOCK_CURL_LOG="$ROOT/curl.log"
+export MOCK_PING_LOG="$ROOT/ping.log"
+export MOCK_WL_FILE="$ROOT/wl.txt"
 export PATH="$ROOT/bin:$PATH"
-: > "$MOCK_DB_FILE"; : > "$MOCK_CRON_LOG"; : > "$MOCK_LOGGER_LOG"; : > "$MOCK_CURL_LOG"
+: > "$MOCK_DB_FILE"; : > "$MOCK_CRON_LOG"; : > "$MOCK_LOGGER_LOG"; : > "$MOCK_CURL_LOG"; : > "$MOCK_PING_LOG"
 
 # 预置配置
 dbus set cfnotify_token='test-send-token-12345678'
@@ -199,7 +228,7 @@ assert_eq "send 后成功计数=1" "$(dbus get cfnotify_send_ok)" "1"
 assert_contains "最近发送记录" "$(dbus get cfnotify_last_send)" "alertWARN"
 
 section "测试 7：flag 回调 http_response（前端不卡死）"
-for flag in 1 2 3 4 5 6 7 8 9 10; do
+for flag in 1 2 3 4 5 6 7 8 9 10 11; do
   MOCK_CURL_SCENARIO=ok sh "$CONFIG" "12345" "$flag" > "$ROOT/f$flag.out" 2>&1
   if grep -q '"result":"12345"' "$ROOT/f$flag.out"; then ok "flag=$flag 有回调"; else no "flag=$flag 有回调"; fi
 done
@@ -328,6 +357,119 @@ printf 'up' > "$ROOT/tmp/cfnotify.wan_state"; printf '192.168.1.100' > "$ROOT/tm
 : > "$MOCK_CURL_LOG"
 MOCK_WAN_IP=192.168.1.100 MOCK_CURL_SCENARIO=ok sh "$CONFIG" check >/dev/null 2>&1
 [ ! -s "$MOCK_CURL_LOG" ] && ok "零事件 check 无 curl 调用" || no "零事件 check 产生了 curl 调用"
+
+section "T-J1：互联网不可达 / 恢复（ping 探测，P1）"
+dbus set cfnotify_enable=1; dbus set cfnotify_ev_net=1; dbus set cfnotify_ev_gateway=0
+dbus set cfnotify_ev_device=0; dbus set cfnotify_ev_perf=0; dbus set cfnotify_ev_tailscale=0
+dbus set cfnotify_ev_reboot=0; dbus set cfnotify_ev_sendfail=0
+dbus set cfnotify_ping_target=223.5.5.5; dbus set cfnotify_strike_n=1
+dbus set cfnotify_level_min=P4; dbus set cfnotify_dedup_win=0; dbus set cfnotify_storm_max=0
+rm -f "$ROOT/tmp/cfnotify.net_state" "$ROOT/tmp/cfnotify.active."* "$ROOT/tmp/cfnotify.strike."*
+dbus set cfnotify_send_ok=0
+: > "$MOCK_PING_LOG"
+# 基线：ping 通
+MOCK_PING_RESULT=0 sh "$CONFIG" probe >/dev/null 2>&1
+[ "$(dbus get cfnotify_send_ok)" = "0" ] && ok "互联网基线不告警" || no "互联网基线误报"
+# 不通：告警
+MOCK_PING_RESULT=1 sh "$CONFIG" probe >/dev/null 2>&1
+[ "$(dbus get cfnotify_send_ok)" = "1" ] && ok "互联网不可达告警" || no "互联网不可达未告警($(dbus get cfnotify_send_ok))"
+grep -q 'netUNREACH' "$ROOT/tmp/upload/cfnotify_history.log" && ok "netUNREACH 记入历史" || no "netUNREACH 未记入历史"
+# 恢复
+MOCK_PING_RESULT=0 sh "$CONFIG" probe >/dev/null 2>&1
+grep -q 'netUp' "$ROOT/tmp/upload/cfnotify_history.log" && ok "互联网恢复通告" || no "互联网恢复通告缺失"
+
+section "T-J2：网关不可达（P2）"
+dbus set cfnotify_ev_net=0; dbus set cfnotify_ev_gateway=1
+rm -f "$ROOT/tmp/cfnotify.gw_state"; : > "$ROOT/tmp/upload/cfnotify_history.log"
+# mock nvram 增加 gateway
+printf '%s\n' 'gateway) printf "192.168.1.1" ;;' > /dev/null
+MOCK_PING_RESULT=0 sh "$CONFIG" probe >/dev/null 2>&1
+MOCK_PING_RESULT=1 sh "$CONFIG" probe >/dev/null 2>&1
+grep -q 'gwUNREACH' "$ROOT/tmp/upload/cfnotify_history.log" && ok "网关不可达告警" || no "网关不可达未告警"
+
+section "T-J3：设备上下线 / 陌生MAC（arp 注入）"
+dbus set cfnotify_ev_gateway=0; dbus set cfnotify_ev_device=1
+# 注入 arp 数据源
+cat > "$ROOT/arp1.txt" <<'ARP'
+IP address     HW type  Flags  HW address         Mask  Device
+192.168.1.10   0x1      0x2    AA:BB:CC:00:11:22   *     br0
+192.168.1.11   0x1      0x2    AA:BB:CC:00:33:44   *     br0
+ARP
+cat > "$ROOT/arp2.txt" <<'ARP'
+IP address     HW type  Flags  HW address         Mask  Device
+192.168.1.10   0x1      0x2    AA:BB:CC:00:11:22   *     br0
+192.168.1.12   0x1      0x2    DE:AD:BE:EF:00:01   *     br0
+ARP
+dbus set cfnotify_arp_file="$ROOT/arp1.txt"; dbus set cfnotify_mac_watch=
+: > "$ROOT/tmp/cfnotify.clients"; : > "$ROOT/tmp/upload/cfnotify_history.log"
+MOCK_CURL_SCENARIO=ok sh "$CONFIG" probe >/dev/null 2>&1   # 基线
+dbus set cfnotify_arp_file="$ROOT/arp2.txt"
+MOCK_CURL_SCENARIO=ok sh "$CONFIG" probe >/dev/null 2>&1   # 变化
+grep -q 'clientOFFLINE' "$ROOT/tmp/upload/cfnotify_history.log" && ok "设备下线告警" || no "设备下线未告警"
+grep -qE 'clientONLINE|strangerMAC' "$ROOT/tmp/upload/cfnotify_history.log" && ok "设备上线/陌生MAC告警" || no "设备上线未告警"
+
+section "T-J4：性能阈值（负载/内存连败 N 次）"
+dbus set cfnotify_ev_device=0; dbus set cfnotify_ev_perf=1; dbus set cfnotify_thr_enable=1
+dbus set cfnotify_thr_mem=90; dbus set cfnotify_thr_n=2; dbus set cfnotify_collect_mem=1
+: > "$ROOT/tmp/upload/cfnotify_history.log"; rm -f "$ROOT/tmp/cfnotify.strike."* "$ROOT/tmp/cfnotify.active."*
+# 注入内存 95% 的采集缓存，连续两次
+printf 'TS=1|MEM=95%%|MEMKB=100|LOAD=0.10 0.10 0.10' > "$ROOT/tmp/cfnotify.status"
+cp "$ROOT/tmp/cfnotify.status" "$ROOT/tmp/cfnotify.status.injected"
+# source collect（提供 cfn_status_get）+ events，指向注入的缓存文件
+sh -c '
+  cfnotify_ev_perf=1; cfnotify_thr_enable=1; cfnotify_thr_n=2
+  cfnotify_thr_mem=90; cfnotify_strike_n=2
+  ALERT_FILE="$4"
+  _cfn_send_wrap(){ echo "$1|$2" >> "$ALERT_FILE"; }
+  . "$1"          # collect
+  . "$2"          # events
+  CFN_STATUS_FILE="$3"
+  check_perf_event
+  check_perf_event
+' sh "$COLLECT" "$EVENTS" "$ROOT/tmp/cfnotify.status.injected" "$ROOT/perf_alert.txt" >/dev/null 2>&1
+_s=$(cat "$ROOT/tmp/cfnotify.strike.mem" 2>/dev/null)
+case "$_s" in ''|*[!0-9]*) no "内存连败计数异常($_s)";; *) [ "$_s" -ge 2 ] && ok "内存连续超阈计数=$_s" || no "内存连败计数不足($_s)";; esac
+
+section "T-J5：路由器重启（uptime 归零）"
+dbus set cfnotify_ev_perf=0; dbus set cfnotify_ev_reboot=1
+: > "$ROOT/tmp/upload/cfnotify_history.log"
+printf '5000.00 4000.00' > "$ROOT/uptime1.txt"; printf '10.00 10.00' > "$ROOT/uptime2.txt"
+dbus set cfnotify_uptime_file="$ROOT/uptime1.txt"
+MOCK_CURL_SCENARIO=ok sh "$CONFIG" probe >/dev/null 2>&1   # 基线 5000
+dbus set cfnotify_uptime_file="$ROOT/uptime2.txt"
+MOCK_CURL_SCENARIO=ok sh "$CONFIG" probe >/dev/null 2>&1   # 归零 10
+grep -q 'rebootINFO' "$ROOT/tmp/upload/cfnotify_history.log" && ok "重启检测告警" || no "重启未告警"
+
+section "T-J6：通知失败事件驱动（sendFAIL / 恢复）"
+dbus set cfnotify_ev_reboot=0; dbus set cfnotify_ev_sendfail=1; dbus set cfnotify_sendfail_n=3
+rm -f "$ROOT/tmp/cfnotify.sendfail_strike"
+# 直接 source events 调 cfn_on_send_result（stub 掉发送包装，避免递归）
+: > "$ROOT/sendfail_alert.txt"
+sh -c '
+  ALERT_FILE="$2"; cfnotify_ev_sendfail=1; cfnotify_sendfail_n=3
+  _cfn_send_wrap(){ echo "$1|$2" >> "$ALERT_FILE"; }
+  . "$1"
+  cfn_on_send_result fail; cfn_on_send_result fail; cfn_on_send_result fail
+' sh "$EVENTS" "$ROOT/sendfail_alert.txt" >/dev/null 2>&1
+_sf=$(cat "$ROOT/tmp/cfnotify.sendfail_strike" 2>/dev/null)
+assert_eq "连续失败计数=3" "$_sf" "3"
+grep -q 'sendFAIL' "$ROOT/sendfail_alert.txt" && ok "连续失败触发 sendFAIL" || no "连续失败未触发 sendFAIL"
+sh -c '
+  cfnotify_ev_sendfail=1
+  _cfn_send_wrap(){ :; }
+  . "$1"
+  cfn_on_send_result ok
+' sh "$EVENTS" >/dev/null 2>&1
+_sf2=$(cat "$ROOT/tmp/cfnotify.sendfail_strike" 2>/dev/null)
+case "$_sf2" in ''|0) ok "恢复后计数清零";; *) no "恢复后计数未清零($_sf2)";; esac
+
+section "T-K：分频调度（probe_every 未到不探测）"
+dbus set cfnotify_ev_net=1; dbus set cfnotify_ev_sendfail=0
+dbus set cfnotify_probe_every=5
+printf "$(date +%s)" > "$ROOT/tmp/cfnotify.probe_ts"   # 刚探测过
+: > "$MOCK_PING_LOG"
+MOCK_PING_RESULT=1 sh "$CONFIG" check >/dev/null 2>&1
+[ ! -s "$MOCK_PING_LOG" ] && ok "间隔未到不执行重量探测" || no "间隔未到却探测了"
 
 section "汇总"
 echo "PASS=$PASS  FAIL=$FAIL"
