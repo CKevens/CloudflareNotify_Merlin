@@ -120,6 +120,7 @@ function get_dbus(){
             setVal('cfnotify_dedup_win', dbus[_mod + '_dedup_win'] || '300');
             setVal('cfnotify_storm_max', dbus[_mod + '_storm_max'] || '10');
             setVal('cfnotify_hist_lines', dbus[_mod + '_hist_lines'] || '200');
+            setVal('cfnotify_curl_conn_timeout', dbus[_mod + '_curl_conn_timeout'] || '10');
             setChk('cfnotify_level_prefix', dbus[_mod + '_level_prefix'] === '1');
             setChk('cfnotify_quiet_enable', dbus[_mod + '_quiet_enable'] === '1');
             setChk('cfnotify_recovery', dbus[_mod + '_recovery'] === '1');
@@ -234,6 +235,7 @@ function collect_fields(){
     f[_mod + '_dedup_win']    = clean_token(E('cfnotify_dedup_win').value) || '300';
     f[_mod + '_storm_max']    = clean_token(E('cfnotify_storm_max').value) || '10';
     f[_mod + '_hist_lines']   = clean_token(E('cfnotify_hist_lines').value) || '200';
+    f[_mod + '_curl_conn_timeout'] = clean_token(E('cfnotify_curl_conn_timeout').value) || '10';
     f[_mod + '_recovery']     = E('cfnotify_recovery').checked ? '1' : '0';
     f[_mod + '_collect_load']    = E('cfnotify_collect_load').checked ? '1' : '0';
     f[_mod + '_collect_mem']     = E('cfnotify_collect_mem').checked ? '1' : '0';
@@ -470,6 +472,13 @@ function get_log(){
             <td>
                 <input id="cfnotify_hist_lines" class="input_ss_table" style="width:70px" value="200"> 行（1-1000）
                 <div class="cf-hint">历史与统计保存在内存临时目录，重启后清空；不占用闪存。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>连接超时</th>
+            <td>
+                <input id="cfnotify_curl_conn_timeout" class="input_ss_table" style="width:70px" value="10"> 秒（3-60）
+                <div class="cf-hint">TLS 握手等待上限。老旧路由器 + Cloudflare 握手较慢时建议 10 秒以上；默认 10。</div>
             </td>
         </tr>
     </table>
