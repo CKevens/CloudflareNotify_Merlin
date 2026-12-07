@@ -63,9 +63,16 @@ _cfn_norm_level() {
         esac
     fi
     case "$_nl_in" in
-        wanOFFLINE|alertWARN|netUNREACH|authFAIL) echo P1 ;;
-        ipCHANGED|cpuHIGH|memHIGH|diskHIGH|clientOFFLINE|strangerMAC|sendFAIL) echo P2 ;;
-        wanONLINE|bootNOTIFY|manuINFO|sysINFO|backupOK|digestINFO|RESOLVED) echo P3 ;;
+        # P1 严重：断网类、认证失败
+        wanOFFLINE|alertWARN|netUNREACH|authFAIL|tsDisconnect|netDown) echo P1 ;;
+        # P2 警告：阈值、设备离线、陌生设备、通知失败、PPPoE 失败、网关不可达
+        ipCHANGED|cpuHIGH|memHIGH|diskHIGH|clientOFFLINE|strangerMAC|sendFAIL|\
+        pppoeFAIL|gwUNREACH|clientNewIP|clientLongOffline|tsAuthFAIL|netLatency|netLoss) echo P2 ;;
+        # P3 提示：恢复、上线、新设备、信息类
+        wanONLINE|bootNOTIFY|manuINFO|sysINFO|backupOK|digestINFO|RESOLVED|\
+        netUp|clientONLINE|clientRecover|tsConnect|rebootINFO|configINFO) echo P3 ;;
+        # P4 调试
+        debugINFO) echo P4 ;;
         *) echo P3 ;;
     esac
 }
