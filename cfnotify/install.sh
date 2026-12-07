@@ -7,7 +7,7 @@
 # =============================================================================
 
 source /koolshare/scripts/base.sh
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+alias echo_date='echo 【$(TZ=UTC-8 date "+%Y年%m月%d日 %H:%M:%S")】:'
 DIR=$(cd $(dirname $0); pwd)
 module=${DIR##*/}
 PLATFORM="hnd"          # 本包为 hnd（博通）平台；qca/mtk/ipq32/ipq64/arm384 需另行发布
@@ -48,6 +48,9 @@ install_now() {
           /tmp/${module}.snd_out.* /tmp/${module}.snd_err.* /tmp/${module}.snd_code.* \
           /tmp/${module}.fp /tmp/${module}.storm /tmp/${module}.stats \
           /tmp/${module}.status /tmp/${module}.strike.* /tmp/${module}.active.* \
+          /tmp/${module}.probe_ts /tmp/${module}.net_state /tmp/${module}.gw_state \
+          /tmp/${module}.ts_state /tmp/${module}.clients /tmp/${module}.uptime \
+          /tmp/${module}.sendfail_strike \
           /tmp/upload/${module}_history.log
     rm -rf /tmp/${module}.lock 2>/dev/null
     cru d ${module}_watchdog 2>/dev/null
@@ -123,6 +126,25 @@ install_now() {
     [ -z "$(dbus get ${module}_collect_disk)" ]  && dbus set ${module}_collect_disk=0
     [ -z "$(dbus get ${module}_collect_clients)" ]&& dbus set ${module}_collect_clients=0
     [ -z "$(dbus get ${module}_collect_traffic)" ]&& dbus set ${module}_collect_traffic=0
+
+    # v1.2 新增默认键：事件告警开关（默认全关，用户按需开启以省资源）
+    [ -z "$(dbus get ${module}_ev_net)" ]       && dbus set ${module}_ev_net=0
+    [ -z "$(dbus get ${module}_ev_gateway)" ]   && dbus set ${module}_ev_gateway=0
+    [ -z "$(dbus get ${module}_ev_device)" ]    && dbus set ${module}_ev_device=0
+    [ -z "$(dbus get ${module}_ev_perf)" ]      && dbus set ${module}_ev_perf=0
+    [ -z "$(dbus get ${module}_ev_tailscale)" ] && dbus set ${module}_ev_tailscale=0
+    [ -z "$(dbus get ${module}_ev_sendfail)" ]  && dbus set ${module}_ev_sendfail=0
+    [ -z "$(dbus get ${module}_ev_reboot)" ]    && dbus set ${module}_ev_reboot=0
+    # 探测调度与阈值
+    [ -z "$(dbus get ${module}_probe_every)" ]  && dbus set ${module}_probe_every=5
+    [ -z "$(dbus get ${module}_ping_target)" ]  && dbus set ${module}_ping_target=
+    [ -z "$(dbus get ${module}_ping_count)" ]   && dbus set ${module}_ping_count=1
+    [ -z "$(dbus get ${module}_thr_n)" ]        && dbus set ${module}_thr_n=2
+    [ -z "$(dbus get ${module}_thr_disk)" ]     && dbus set ${module}_thr_disk=90
+    [ -z "$(dbus get ${module}_sendfail_n)" ]   && dbus set ${module}_sendfail_n=3
+    [ -z "$(dbus get ${module}_mac_watch)" ]    && dbus set ${module}_mac_watch=
+    [ -z "$(dbus get ${module}_mac_whitelist)" ]&& dbus set ${module}_mac_whitelist=
+    [ -z "$(dbus get ${module}_ts_bin)" ]       && dbus set ${module}_ts_bin=
 
     # 清理历史脏值：Token 为字符串，不含空白/控制字符。复制粘贴常带换行或首尾空格，
     # 被固件 httpdb 原样写进 /_api/ 响应会导致前端 JSON.parse "Bad control character"。
