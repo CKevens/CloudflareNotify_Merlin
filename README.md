@@ -2,7 +2,7 @@
 
 面向 **NETGEAR RAX50（Asuswrt-Merlin 386.7_2 + ASUSGO 软件中心，hnd 平台）** 的通用推送插件。把路由器的事件与任意脚本的执行结果，推送到你自建的 [Cloudflare Notify](https://github.com/CKevens/cloudflare-notify) 服务（收件箱 + 企业微信群）。
 
-> 各版本的具体变更见 GitHub Releases；本文件只写介绍 / 原理 / 用法 / 部署。
+> 各版本的具体变更与可安装包下载见 [GitHub Releases](https://github.com/CKevens/CloudflareNotify_Merlin/releases)；本文件只写介绍 / 原理 / 用法 / 部署。
 
 ## 一、介绍
 
