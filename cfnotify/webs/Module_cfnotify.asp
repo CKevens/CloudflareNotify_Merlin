@@ -11,13 +11,58 @@
 <script src="/popup.js"></script>
 <script src="/res/softcenter.js"></script>
 <script>
-/* Cloudflare Notify - ASUSGO softcenter Web UI（官方 /_api/ 形态） */
+/* Cloudflare Notify - softcenter Web UI
+ * 双代兼容：
+ *   1.5 代（rogsoft / hnd / 386+）：读 /_api/<mod>，写 POST /_api/ JSON
+ *   1.0 代（arm380 / 380.70）：读 /dbconf?p=<mod>_，写 POST /applydb.cgi?p=<mod>_
+ * 首次加载自动探测代际，之后按对应通道通信。 */
 var dbus = {};
 var _mod = 'cfnotify';
+var apiGen = '';   // '1.5' | '1.0'
 
 if (typeof E === 'undefined') { E = function(id){ return document.getElementById(id); }; }
 function setVal(id, v){ var e = E(id); if (e && e.value !== v) e.value = v; }
 function setChk(id, on){ var e = E(id); if (e) e.checked = !!on; }
+
+// 探测软件中心 API 代际：/_api/ 返回合法 result 即 1.5，否则 1.0
+function detect_api(){
+    if (apiGen) return apiGen;
+    var hit = false;
+    try {
+        $.ajax({ type:'GET', url:'/_api/' + _mod, dataType:'text', async:false, cache:false,
+            success:function(t){ var d = parse_api_json(t); if (d && d.result && d.result[0]) hit = true; },
+            error:function(){}
+        });
+    } catch(e) {}
+    apiGen = hit ? '1.5' : '1.0';
+    return apiGen;
+}
+
+// 解析 1.0 代 /dbconf 返回的 JS：var db_cfnotify_=(function(){var o={};o['k']='v';...return o;})();
+function parse_dbconf(txt){
+    var out = {};
+    var re = /o\[\s*'([^']+)'\s*\]\s*=\s*'([^']*)'/g;
+    var m;
+    while ((m = re.exec(String(txt == null ? '' : txt))) !== null) { out[m[1]] = m[2]; }
+    return out;
+}
+
+// 统一读取 dbus 映射（不碰 DOM，供 get_dbus 使用）
+function read_dbus_map(){
+    var map = {};
+    if (apiGen === '1.5') {
+        $.ajax({ type:'GET', url:'/_api/' + _mod, dataType:'text', async:false, cache:false,
+            success:function(t){ var d = parse_api_json(t); if (d && d.result && d.result[0]) map = d.result[0]; },
+            error:function(){}
+        });
+    } else {
+        $.ajax({ type:'GET', url:'/dbconf?p=' + _mod + '_', dataType:'text', async:false, cache:false,
+            success:function(t){ map = parse_dbconf(t); },
+            error:function(){}
+        });
+    }
+    return map;
+}
 
 function reload_Soft_Center(){
     try {
@@ -28,6 +73,7 @@ function reload_Soft_Center(){
 
 function init(){
     show_menu(menu_hook);
+    detect_api();
     get_dbus();
     get_log();
     get_history();
@@ -47,18 +93,15 @@ function parse_api_json(txt){
 }
 
 function get_dbus(){
-    $.ajax({
-        type: "GET", url: "/_api/" + _mod, dataType: "text", async: false, cache: false,
-        success: function(txt){
-            var d = parse_api_json(txt);
-            if (!d || !d.result || !d.result[0]) { return; }
-            dbus = d.result[0];
+            var m = read_dbus_map();
+            if (!m || !m[_mod + '_enable'] && !m[_mod + '_token']) { /* 允许空配置继续渲染 */ }
+            dbus = m;
             E(_mod + '_enable').checked      = (dbus[_mod + '_enable'] == '1');
             E(_mod + '_wan_event').checked   = (dbus[_mod + '_wan_event'] == '1');
             E(_mod + '_ip_event').checked    = (dbus[_mod + '_ip_event'] == '1');
             E(_mod + '_boot_event').checked  = (dbus[_mod + '_boot_event'] == '1');
             E(_mod + '_token').value    = dbus[_mod + '_token'] || '';
-            E(_mod + '_server').value   = dbus[_mod + '_server'] || 'https://ntfy.588816.xyz/send';
+            E(_mod + '_server').value   = dbus[_mod + '_server'] || 'https://example.com/send';
             E(_mod + '_source').value   = dbus[_mod + '_source'] || 'merlin-router';
             E('cf_version').textContent  = '当前版本：' + (dbus[_mod + '_version'] || '');
             E('cf_last_act').textContent = dbus[_mod + '_last_act'] || '暂无记录';
@@ -104,9 +147,6 @@ function get_dbus(){
             setVal('cfnotify_mac_watch',    dbus[_mod + '_mac_watch'] || '');
             setVal('cfnotify_mac_whitelist',dbus[_mod + '_mac_whitelist'] || '');
             render_state(dbus[_mod + '_status']);
-        },
-        error: function(){ alert('配置读取失败，请刷新页面重试'); }
-    });
 }
 
 function render_state(status){
@@ -120,26 +160,44 @@ function render_state(status){
     badge.className = 'cf-badge ' + m[1];
 }
 
-// POST /_api/ -> {id, method, params:[flag], fields:{...}}
+// 统一操作提交：1.5 走 /_api/ JSON；1.0 走 /applydb.cgi 表单
+// 1.0 代 applydb.cgi 只写 dbus 并执行 SystemCmd，不传参；用 cfnotify_action 键传操作码。
 function api(flag, fields, done){
-    var id = parseInt(Math.random() * 100000000);
-    $.ajax({
-        url: '/_api/', type: 'POST', dataType: 'text', async: false, cache: false,
-        data: JSON.stringify({
-            id: id,
-            method: _mod + '_config.sh',
-            params: [flag],
-            fields: fields || {}
-        }),
-        success: function(txt){
-            var r = parse_api_json(txt);
-            if (r && r.result == id) {
-                setTimeout(function(){ get_dbus(); get_log(); get_history(); }, 800);
-                if (done) done();
-            }
-        },
-        error: function(){ alert('操作提交失败，请重试'); }
-    });
+    var f = fields || {};
+    if (apiGen === '1.5') {
+        var id = parseInt(Math.random() * 100000000);
+        $.ajax({
+            url: '/_api/', type: 'POST', dataType: 'text', async: false, cache: false,
+            data: JSON.stringify({ id: id, method: _mod + '_config.sh', params: [flag], fields: f }),
+            success: function(txt){
+                var r = parse_api_json(txt);
+                if (r && r.result == id) { after_api(done); }
+            },
+            error: function(){ alert('操作提交失败，请重试'); }
+        });
+    } else {
+        // 1.0 代：applydb.cgi 按完整键名写 dbus，再执行 SystemCmd 指定脚本（不带参数）。
+        // 操作码经 cfnotify_action 键传递，后端 config.sh 无参启动时读取它。
+        var fd = {};
+        for (var k in f) {
+            if (Object.prototype.hasOwnProperty.call(f, k)) { fd[k] = f[k]; }
+        }
+        fd['cfnotify_action'] = String(flag);          // 操作码
+        fd['SystemCmd']       = _mod + '_config.sh';   // 触发的脚本
+        fd['action_mode']     = ' Refresh ';
+        fd['current_page']    = 'Module_' + _mod + '.asp';
+        $.ajax({
+            url: '/applydb.cgi?p=' + _mod + '_', type: 'POST', dataType: 'text',
+            async: false, cache: false,
+            data: fd,
+            success: function(){ after_api(done); },
+            error: function(){ alert('操作提交失败，请重试'); }
+        });
+    }
+}
+function after_api(done){
+    setTimeout(function(){ get_dbus(); get_log(); get_history(); }, 800);
+    if (done) done();
 }
 
 function clean_token(s){
@@ -153,7 +211,7 @@ function collect_fields(){
     f[_mod + '_ip_event']   = E(_mod + '_ip_event').checked ? '1' : '0';
     f[_mod + '_boot_event'] = E(_mod + '_boot_event').checked ? '1' : '0';
     f[_mod + '_token']      = clean_token(E(_mod + '_token').value);
-    f[_mod + '_server']     = clean_token(E(_mod + '_server').value) || 'https://ntfy.588816.xyz/send';
+    f[_mod + '_server']     = clean_token(E(_mod + '_server').value) || 'https://example.com/send';
     f[_mod + '_source']     = clean_token(E(_mod + '_source').value) || 'merlin-router';
     // v1.1 告警分级 / 静默 / 去重 / 采集配置
     f[_mod + '_level_min']    = E('cfnotify_level_min').value || 'P4';
@@ -228,7 +286,7 @@ function get_history(){
 function test_notify(){
     var f = {
         [_mod + '_token']:  clean_token(E(_mod + '_token').value),
-        [_mod + '_server']: clean_token(E(_mod + '_server').value) || 'https://ntfy.588816.xyz/send',
+        [_mod + '_server']: clean_token(E(_mod + '_server').value) || 'https://example.com/send',
         [_mod + '_source']: clean_token(E(_mod + '_source').value) || 'merlin-router'
     };
     api(7, f);
@@ -298,8 +356,8 @@ function get_log(){
         <tr>
             <th>发送端点</th>
             <td>
-                <input id="cfnotify_server" class="input_ss_table" style="width:420px" value="https://ntfy.588816.xyz/send">
-                <div class="cf-hint">默认官方线上端点；自建服务请改为 https://你的域名/send</div>
+                <input id="cfnotify_server" class="input_ss_table" style="width:420px" value="https://example.com/send">
+                <div class="cf-hint">请填写你自建服务的 /send 地址，例如 https://你的域名/send；未配置前不会发送</div>
             </td>
         </tr>
         <tr>
