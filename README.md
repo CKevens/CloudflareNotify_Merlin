@@ -1,6 +1,13 @@
 # CloudflareNotify_Merlin
 
-面向 **NETGEAR RAX50（Asuswrt-Merlin 386.7_2 + ASUSGO 软件中心，hnd 平台）** 的通用推送插件。把路由器的事件与任意脚本的执行结果，推送到你自建的 [Cloudflare Notify](https://github.com/CKevens/cloudflare-notify) 服务（收件箱 + 企业微信群）。
+面向 **koolshare 梅林改版固件**的通用推送插件，把路由器的事件与任意脚本的执行结果，推送到你自建的 [Cloudflare Notify](https://github.com/CKevens/cloudflare-notify) 服务（收件箱 + 企业微信群）。
+
+支持两代软件中心（纯脚本，同一安装包通用）：
+
+- **1.5 代 / rogsoft**：梅林 386+，`hnd` 平台（如 RAX50）
+- **1.0 代 / arm380**：梅林 `380.70_0-X7.9.1`，博通 ARMv7（如 R6400V2）
+
+页面会在加载时自动识别软件中心代际并切换通信方式，无需手工选择。
 
 > 各版本的更新说明与安装包下载只放在 [GitHub Releases](https://github.com/CKevens/CloudflareNotify_Merlin/releases)；本文件只写介绍、流程图、搭建与使用方法。
 
@@ -54,7 +61,7 @@ sh /tmp/cfnotify/install.sh
 
 ### 3.3 固件适配注意
 
-1. **仅 hnd 平台**：`.valid` 为 `hnd`，安装时校验 `/koolshare` 与 `/usr/bin/skipd`，其他平台（qca/mtk/ipq 等）会拒绝安装。
+1. **平台与软件中心**：纯脚本插件，安装只要求存在 `/koolshare`（koolshare 软件中心）；兼容 rogsoft 1.5 代（386+/hnd）与 arm380 1.0 代（380.70）。`/usr/bin/skipd` 缺失只告警不阻断。其他平台（qca/mtk/ipq 等）未验证。
 2. **不写 `/opt`、不调用 `opkg`**：独立包形态，避免 Entware 依赖。
 3. **URL 编码**：必须用 `curl --data-urlencode`，不要用 `od`/`sed` 自行编码——busybox 的 `od -An -tx1` 带地址前缀、`sed` 不支持 `\{n,\}` 区间量词，会导致 401/400。
 4. **双重校验**：固件的 curl 对 HTTP 401/5xx 默认仍返回 0，必须 `-w` 捕获状态码 + 校验响应体 `ok:true`。
@@ -73,7 +80,7 @@ sh /tmp/cfnotify/install.sh
 |----|------|
 | 启用插件 | 开机自启 + 事件看门狗总开关 |
 | SEND_TOKEN | Cloudflare Notify 的发送密钥，留空不推送 |
-| 发送端点 | 默认 `https://ntfy.588816.xyz/send`；自建服务改填 `https://你的域名/send` |
+| 发送端点 | 默认 `https://example.com/send`；自建服务改填 `https://你的域名/send` |
 | 默认来源标识 | 消息 `source` 字段默认值，如 `merlin-router` |
 | 事件触发 | WAN/IP/开机为常驻开关；互联网/网关/设备/性能/Tailscale/重启/通知失败为独立开关（默认全关，按需开启省资源） |
 | 探测间隔 | 重量探测（ping/arp/Tailscale/设备）默认每 5 分钟，可填 0 改为每分钟 |
