@@ -47,30 +47,41 @@ Web 手动发送        ──POST /_api/──>  flag=8              ──┤
 | 发送端点 | 默认 `https://ntfy.588816.xyz/send`；自建服务改填 `https://你的域名/send` |
 | 默认来源标识 | 消息 `source` 字段默认值，如 `merlin-router` |
 | 事件触发 | WAN 上线/掉线、WAN IP 变化、开机通知三个开关 |
+| 告警分级 | 最低推送级别（P1 严重 → P4 调试）、标题级别前缀、自定义类型映射 |
+| 降噪 | 连续异常阈值、静默时段、去重窗口、每分钟上限、恢复通告 |
+| 本机采集 | 负载/内存默认开；存储/在线设备/流量按需开（均只读本地，零网络开销） |
 
 填好后先点“提交”，再按需“启动 / 重启”。点“测试通知”，日志显示成功才算送达。
+
+插件内置过滤链：所有消息在发送前依次经过「级别门槛 → 静默 → 去重 → 风暴限流」本地判定，被过滤的消息按 `DROP_*` 原因写入历史，不消耗网络请求。P1 严重告警在静默期与免打扰期仍强制送达。
 
 ### 3.2 命令行控制
 
 ```sh
-/koolshare/scripts/cfnotify_config.sh start|stop|restart|check
+/koolshare/scripts/cfnotify_config.sh start|stop|restart|check|collect
+/koolshare/scripts/cfnotify_config.sh silence <分钟>     # 临时免打扰，0=取消
+/koolshare/scripts/cfnotify_config.sh history [n]        # 查看最近 n 条推送历史
+/koolshare/scripts/cfnotify_config.sh stats              # 成功/失败/丢弃计数
 ```
 
-- `check`：执行一次看门狗检查（cron 调用；也可手工触发，立即判定一次 WAN/IP 状态）。
+- `check`：执行一次看门狗检查（cron 调用；无事件时不产生任何网络请求）。
+- `collect`：立即采集一次本机状态（负载/内存等），结果写入 `/tmp/cfnotify.status`。
 
 ### 3.3 对外发送接口（核心）
 
 **方式 A — 单条发送（任意脚本 / cron 最直接）：**
 
 ```sh
-/koolshare/scripts/cfnotify_config.sh send "标题" "内容" [类型] [来源]
+/koolshare/scripts/cfnotify_config.sh send "标题" "内容" [类型] [来源] [级别]
 ```
 
 示例：
 
 ```sh
-/koolshare/scripts/cfnotify_config.sh send "备份完成" "已备份 3.2GB。" backupOK nas
+/koolshare/scripts/cfnotify_config.sh send "备份完成" "已备份 3.2GB。" backupOK nas P3
 ```
+
+- 级别（可选，P1–P4）省略时按类型自动映射；手工发送不受去重/风暴限流影响，但仍过级别门槛与静默规则。
 
 **方式 B — source 模块（一个脚本内发多条，省去多次进程启动）：**
 
@@ -91,7 +102,9 @@ echo "$cfnotify_last_diag"   # 成功/失败诊断
 
 - 插件日志：`/tmp/upload/cfnotify_log.txt`，Web 页经 `GET /_temp/cfnotify_log.txt` 读取。
 - 系统日志：每次发送成功/失败均写 `logger`（`[cfnotify]` 前缀）。
-- 页面展示：服务状态徽标、成功/失败计数、最近活动、最近发送结果。
+- 页面展示：服务状态徽标、成功/失败/丢弃计数、最近活动、最近发送结果。
+- 推送历史：`/tmp/upload/cfnotify_history.log`，Web 页表格展示（最新在前）；每行 `时间|级别|类型|来源|标题|状态|渠道|诊断`，`OK`=送达、`FAIL`=失败、`DROP_*`=按规则过滤。
+- 历史与统计存于内存临时目录，重启清空，不占用闪存；行数上限可配（默认 200）。
 - 失败诊断含 HTTP 状态码、curl 错误、响应体摘要；Token 无效时附脱敏值供核对。
 
 ## 四、部署
