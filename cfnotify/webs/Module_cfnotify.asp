@@ -85,6 +85,24 @@ function get_dbus(){
             setChk('cfnotify_collect_disk', dbus[_mod + '_collect_disk'] === '1');
             setChk('cfnotify_collect_clients', dbus[_mod + '_collect_clients'] === '1');
             setChk('cfnotify_collect_traffic', dbus[_mod + '_collect_traffic'] === '1');
+            // v1.2 事件告警开关与参数回填
+            setChk('cfnotify_ev_net',        dbus[_mod + '_ev_net'] === '1');
+            setChk('cfnotify_ev_gateway',    dbus[_mod + '_ev_gateway'] === '1');
+            setChk('cfnotify_ev_device',     dbus[_mod + '_ev_device'] === '1');
+            setChk('cfnotify_ev_perf',       dbus[_mod + '_ev_perf'] === '1');
+            setChk('cfnotify_ev_tailscale',  dbus[_mod + '_ev_tailscale'] === '1');
+            setChk('cfnotify_ev_sendfail',   dbus[_mod + '_ev_sendfail'] === '1');
+            setChk('cfnotify_ev_reboot',     dbus[_mod + '_ev_reboot'] === '1');
+            setChk('cfnotify_thr_enable',    dbus[_mod + '_thr_enable'] === '1');
+            setVal('cfnotify_probe_every',  dbus[_mod + '_probe_every'] || '5');
+            setVal('cfnotify_ping_target',  dbus[_mod + '_ping_target'] || '');
+            setVal('cfnotify_thr_load',     dbus[_mod + '_thr_load'] || '2.0');
+            setVal('cfnotify_thr_mem',      dbus[_mod + '_thr_mem'] || '90');
+            setVal('cfnotify_thr_disk',     dbus[_mod + '_thr_disk'] || '90');
+            setVal('cfnotify_thr_n',        dbus[_mod + '_thr_n'] || '2');
+            setVal('cfnotify_sendfail_n',   dbus[_mod + '_sendfail_n'] || '3');
+            setVal('cfnotify_mac_watch',    dbus[_mod + '_mac_watch'] || '');
+            setVal('cfnotify_mac_whitelist',dbus[_mod + '_mac_whitelist'] || '');
             render_state(dbus[_mod + '_status']);
         },
         error: function(){ alert('配置读取失败，请刷新页面重试'); }
@@ -155,6 +173,24 @@ function collect_fields(){
     f[_mod + '_collect_disk']    = E('cfnotify_collect_disk').checked ? '1' : '0';
     f[_mod + '_collect_clients'] = E('cfnotify_collect_clients').checked ? '1' : '0';
     f[_mod + '_collect_traffic'] = E('cfnotify_collect_traffic').checked ? '1' : '0';
+    // v1.2 事件告警开关与参数
+    f[_mod + '_ev_net']       = E('cfnotify_ev_net').checked ? '1' : '0';
+    f[_mod + '_ev_gateway']   = E('cfnotify_ev_gateway').checked ? '1' : '0';
+    f[_mod + '_ev_device']    = E('cfnotify_ev_device').checked ? '1' : '0';
+    f[_mod + '_ev_perf']      = E('cfnotify_ev_perf').checked ? '1' : '0';
+    f[_mod + '_ev_tailscale'] = E('cfnotify_ev_tailscale').checked ? '1' : '0';
+    f[_mod + '_ev_sendfail']  = E('cfnotify_ev_sendfail').checked ? '1' : '0';
+    f[_mod + '_ev_reboot']    = E('cfnotify_ev_reboot').checked ? '1' : '0';
+    f[_mod + '_thr_enable']   = E('cfnotify_thr_enable').checked ? '1' : '0';
+    f[_mod + '_probe_every']  = clean_token(E('cfnotify_probe_every').value) || '5';
+    f[_mod + '_ping_target']  = clean_token(E('cfnotify_ping_target').value);
+    f[_mod + '_thr_load']     = clean_token(E('cfnotify_thr_load').value) || '2.0';
+    f[_mod + '_thr_mem']      = clean_token(E('cfnotify_thr_mem').value) || '90';
+    f[_mod + '_thr_disk']     = clean_token(E('cfnotify_thr_disk').value) || '90';
+    f[_mod + '_thr_n']        = clean_token(E('cfnotify_thr_n').value) || '2';
+    f[_mod + '_sendfail_n']   = clean_token(E('cfnotify_sendfail_n').value) || '3';
+    f[_mod + '_mac_watch']    = clean_token(E('cfnotify_mac_watch').value);
+    f[_mod + '_mac_whitelist']= clean_token(E('cfnotify_mac_whitelist').value);
     return f;
 }
 
@@ -171,6 +207,7 @@ function set_silence(){
 }
 function clear_history(){ api(10, {}); }
 function set_silence0(){ api(9, { [_mod + '_silence_min']: '0' }); }
+function probe_now(){ api(11, {}); }
 
 function get_history(){
     $.ajax({
@@ -363,6 +400,69 @@ function get_log(){
         </tr>
     </table>
 
+    <div style="margin:10px 5px;" class="splitLine"></div>
+    <div style="margin:8px 0; font-weight:bold;">事件告警开关（v1.2，默认全关，按需开启以省资源）</div>
+    <table width="100%" border="1" cellpadding="4" cellspacing="0" class="FormTable">
+        <tr>
+            <th>网络事件</th>
+            <td>
+                <label><input id="cfnotify_ev_net" type="checkbox"> 互联网不可达/恢复（P1）</label>　
+                <label><input id="cfnotify_ev_gateway" type="checkbox"> 网关不可达（P2）</label>
+                <div class="cf-hint">ping 探测；WAN 有 IP 但实际无法上网时，互联网不可达比 WAN 掉线更精准。连续失败达阈值才告警，恢复发通告。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>设备事件</th>
+            <td>
+                <label><input id="cfnotify_ev_device" type="checkbox"> 设备上下线 / 陌生MAC / IP变化</label>
+                <div class="cf-hint">读 /proc/net/arp + 无线关联表；首次只记基线不刷屏。配合下方白名单可识别陌生设备。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>性能阈值</th>
+            <td>
+                <label><input id="cfnotify_ev_perf" type="checkbox"> 启用阈值告警</label>　
+                负载 <input id="cfnotify_thr_load" class="input_ss_table" style="width:52px" value="2.0">
+                内存% <input id="cfnotify_thr_mem" class="input_ss_table" style="width:48px" value="90">
+                存储% <input id="cfnotify_thr_disk" class="input_ss_table" style="width:48px" value="90">
+                连续 <input id="cfnotify_thr_n" class="input_ss_table" style="width:36px" value="2"> 次
+                <div class="cf-hint">负载取 1 分钟均值（近似 CPU 压力）；存储阈值需同时勾选上方"存储"采集项。连续 N 次超阈才告警，回落发恢复通告。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>VPN / 系统</th>
+            <td>
+                <label><input id="cfnotify_ev_tailscale" type="checkbox"> Tailscale 断开/认证失败</label>　
+                <label><input id="cfnotify_ev_reboot" type="checkbox"> 路由器重启</label>
+                <div class="cf-hint">Tailscale 自动查找 tailscale 命令，未安装则跳过；也可用 CLI 设 cfnotify_ts_bin 指定路径。重启基于 uptime 归零检测。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>通知自身</th>
+            <td>
+                <label><input id="cfnotify_ev_sendfail" type="checkbox"> 通知连续失败/恢复告警</label>　
+                连续 <input id="cfnotify_sendfail_n" class="input_ss_table" style="width:36px" value="3"> 次
+                <div class="cf-hint">渠道本身失败时"用该渠道告警"可能收不到，故仅在恢复后补发恢复通告；期间失败记入历史与统计。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>探测调度</th>
+            <td>
+                重量探测间隔 <input id="cfnotify_probe_every" class="input_ss_table" style="width:48px" value="5"> 分钟（0=每分钟）　
+                探测目标 <input id="cfnotify_ping_target" class="input_ss_table" style="width:180px" placeholder="留空=网关,再回退公共DNS">
+                <div class="cf-hint">互联网/网关/设备/Tailscale 属重量探测，按此间隔执行；WAN/IP/负载/uptime 仍每分钟。间隔越大越省资源。</div>
+            </td>
+        </tr>
+        <tr>
+            <th>设备关注/白名单</th>
+            <td>
+                关注MAC <input id="cfnotify_mac_watch" class="input_ss_table" style="width:200px" placeholder="留空=全部设备">
+                <br>白名单MAC <input id="cfnotify_mac_whitelist" class="input_ss_table" style="width:200px" placeholder="白名单外的MAC接入报陌生设备">
+                <div class="cf-hint">格式 aabbccddeeff（去冒号小写），多个用逗号分隔。关注列表为空则监控全部；白名单为空则所有上线都视为正常。</div>
+            </td>
+        </tr>
+    </table>
+
     <div class="apply_gen">
         <input class="button_gen" type="button" onclick="save()" value="提交">
         <input class="button_gen" type="button" onclick="start_it()" value="启动">
@@ -370,6 +470,7 @@ function get_log(){
         <input class="button_gen" type="button" onclick="restart_it()" value="重启">
         <input class="button_gen" type="button" onclick="refresh()" value="刷新状态">
         <input class="button_gen" type="button" onclick="test_notify()" value="测试通知">
+        <input class="button_gen" type="button" onclick="probe_now()" value="立即探测">
         <input class="button_gen" type="button" onclick="clear_log()" value="清除日志">
     </div>
     <div class="apply_gen" style="margin-top:6px;">
