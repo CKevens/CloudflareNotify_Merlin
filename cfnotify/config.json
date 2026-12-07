@@ -3,7 +3,7 @@
     "module": "cfnotify",
     "name": "Cloudflare Notify",
     "display_name": "Cloudflare Notify",
-    "version": "1.2.0",
+    "version": "1.2.2",
     "author": "CKevens",
     "homepage": "https://github.com/CKevens/CloudflareNotify_Merlin",
     "category": 2,
