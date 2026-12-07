@@ -183,9 +183,18 @@ function api(flag, fields, done){
             if (Object.prototype.hasOwnProperty.call(f, k)) { fd[k] = f[k]; }
         }
         fd['cfnotify_action'] = String(flag);          // 操作码
-        fd['SystemCmd']       = _mod + '_config.sh';   // 触发的脚本
-        fd['action_mode']     = ' Refresh ';
+        // arm380 (1.0) httpd 只有在收到完整官方表单字段时才会执行 SystemCmd。
+        // 缺 next_page/group_id/modified/action_script/action_wait/first_time 时，
+        // dbus 会被写入但脚本不执行 —— 表现为"点击按钮没反应"。实机验证过，勿删。
         fd['current_page']    = 'Module_' + _mod + '.asp';
+        fd['next_page']       = 'Module_' + _mod + '.asp';
+        fd['group_id']        = '';
+        fd['modified']        = '0';
+        fd['action_mode']     = ' Refresh ';
+        fd['action_script']   = '';
+        fd['action_wait']     = '';
+        fd['first_time']      = '';
+        fd['SystemCmd']       = _mod + '_config.sh';   // 触发的脚本（字段备齐后才会被执行）
         $.ajax({
             url: '/applydb.cgi?p=' + _mod + '_', type: 'POST', dataType: 'text',
             async: false, cache: false,
@@ -274,11 +283,17 @@ function get_history(){
             var box = E('cf_history');
             if (!box) return;
             if (!s || !s.replace(/[\s]/g, '')) { box.value = '暂无历史记录'; return; }
+            if (s.indexOf('404 Not Found') >= 0) { box.value = (apiGen === '1.0') ? arm380_log_hint() : '历史读取失败'; return; }
             var lines = String(s).split('\n').filter(function(x){ return x.trim(); });
             lines.reverse();
             box.value = lines.slice(0, 100).join('\n');
         },
-        error: function(){ var b = E('cf_history'); if (b) b.value = '历史读取失败'; }
+        error: function(){
+            var b = E('cf_history'); if (!b) return;
+            b.value = (apiGen === '1.0')
+                ? arm380_log_hint()
+                : '历史读取失败';
+        }
     });
 }
 
@@ -306,12 +321,29 @@ function send_custom(){
     api(8, f, function(){ E('cf_send_title').value = ''; E('cf_send_content').value = ''; });
 }
 
+// 1.0 代(arm380)的 httpd 无 /_temp/ 静态映射，日志/历史面板降级为 dbus 计数摘要。
+// get_dbus() 已把 send_ok/send_fail/stat_drop/last_act 回填到各 span，这里只补一段说明。
+function arm380_log_hint(){
+    return 'arm380 平台不提供 Web 日志读取。\n' +
+           '运行统计与最近活动见上方“运行状态”，完整日志请在路由器执行：\n' +
+           '  cat /tmp/upload/cfnotify_log.txt';
+}
 function get_log(){
     $.ajax({
         url: '/_temp/' + _mod + '_log.txt', type: 'GET', dataType: 'html', cache: false,
         success: function(s){
-            E('cf_log').value = s || '';
-            E('cf_log').scrollTop = E('cf_log').scrollHeight;
+            var box = E('cf_log'); if (!box) return;
+            // 404 页面或非日志内容（含 404 标记）在 1.0 代表现为错误页，显示降级提示
+            if (!s || s.indexOf('404 Not Found') >= 0) {
+                box.value = (apiGen === '1.0') ? arm380_log_hint() : '';
+                return;
+            }
+            box.value = s || '';
+            box.scrollTop = box.scrollHeight;
+        },
+        error: function(){
+            var box = E('cf_log'); if (!box) return;
+            box.value = (apiGen === '1.0') ? arm380_log_hint() : '日志读取失败';
         }
     });
 }
