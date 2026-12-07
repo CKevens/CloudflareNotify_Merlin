@@ -160,7 +160,7 @@ export PATH="$ROOT/bin:$PATH"
 
 # 预置配置
 dbus set cfnotify_token='test-send-token-12345678'
-dbus set cfnotify_server='https://ntfy.588816.xyz/send'
+dbus set cfnotify_server='https://mock.local/send'
 dbus set cfnotify_source='router-A'
 # v1.1 默认过滤配置（放行全部，供回归测试）
 dbus set cfnotify_level_min=P4
@@ -470,6 +470,19 @@ printf "$(date +%s)" > "$ROOT/tmp/cfnotify.probe_ts"   # 刚探测过
 : > "$MOCK_PING_LOG"
 MOCK_PING_RESULT=1 sh "$CONFIG" check >/dev/null 2>&1
 [ ! -s "$MOCK_PING_LOG" ] && ok "间隔未到不执行重量探测" || no "间隔未到却探测了"
+
+section "T-L：arm380 (API 1.0) 无参调用经 cfnotify_action 传操作码"
+# applydb.cgi 无参执行 config.sh：flag 来自 dbus cfnotify_action，用后即清
+dbus set cfnotify_action=9       # 9=临时免打扰
+dbus set cfnotify_silence_min=7
+dbus set cfnotify_snooze_until=0
+sh "$CONFIG" >/dev/null 2>&1
+_action_after=$(dbus get cfnotify_action 2>/dev/null)
+[ -z "$_action_after" ] && ok "cfnotify_action 用后已清除" || no "cfnotify_action 未清除($_action_after)"
+_snooze=$(dbus get cfnotify_snooze_until 2>/dev/null)
+case "$_snooze" in ''|0) no "无参调用未执行 flag=9($_snooze)";; *) ok "无参调用正确执行 flag=9(免打扰)";; esac
+_sil=$(dbus get cfnotify_silence_min 2>/dev/null)
+[ -z "$_sil" ] && ok "flag=9 临时字段已清理" || no "flag=9 临时字段未清理($_sil)"
 
 section "汇总"
 echo "PASS=$PASS  FAIL=$FAIL"
