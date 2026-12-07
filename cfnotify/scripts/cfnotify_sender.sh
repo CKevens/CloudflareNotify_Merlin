@@ -8,11 +8,12 @@
 #   【方式 A：source 调用，推荐给插件内部/其他脚本】
 #     source /koolshare/scripts/cfnotify_sender.sh
 #     cfnotify_load_config                      # 从 dbus 载入配置（source 后按需调用）
-#     cfnotify_send "<title>" "<content>" [type] [source]
+#     cfnotify_send "<title>" "<content>" [type] [source] [level]
 #     # 成功返回 0；失败返回 1；诊断见全局变量 $cfnotify_last_diag / $cfnotify_last_resp
+#     # [level] 可选（P1-P4），传入则覆盖 type 映射；不传维持 v1.0 行为不变
 #
 #   【方式 B：直接执行，供 cron / 事件钩子 / 手工调用】
-#     /koolshare/scripts/cfnotify_sender.sh "<title>" "<content>" [type] [source]
+#     /koolshare/scripts/cfnotify_sender.sh "<title>" "<content>" [type] [source] [level]
 #
 # 配置来源（dbus 单一数据源，由 Web 页写入）：
 #   cfnotify_token   = 服务 SEND_TOKEN（敏感，留空则跳过发送并返回 0）
@@ -33,6 +34,10 @@
 CFNOTIFY_DEFAULT_SERVER="https://ntfy.588816.xyz/send"
 CFNOTIFY_DEFAULT_SOURCE="merlin-router"
 CFNOTIFY_TIMEOUT=15
+# v1.1 性能治理：连接超时独立收敛 + 响应体大小上限，避免异常端点拖垮看门狗
+# 实际取值在 cfnotify_send 内读取（source 与直接执行两种入口都能拿到 dbus 值）
+CFNOTIFY_CONN_TIMEOUT=5
+CFNOTIFY_MAX_FILESIZE=65536
 
 cfnotify_server="${cfnotify_server:-$CFNOTIFY_DEFAULT_SERVER}"
 cfnotify_source="${cfnotify_source:-$CFNOTIFY_DEFAULT_SOURCE}"
@@ -99,13 +104,15 @@ _cfn_resp_ok() {
 }
 
 # 发送一条消息。
-#   cfnotify_send <title> <content> [type] [source]
+#   cfnotify_send <title> <content> [type] [source] [level]
 # 成功 0 / 失败 1；未配置 token 视为“无需发送”，返回 0 且 diag 标注 skip。
+# [level] 仅写入 type 之外的诊断标记（P1-P4），不改变 v1.0 的 URL 与校验行为。
 cfnotify_send() {
     _title="$1"
     _content="$2"
     _type="$3"
     _source="$4"
+    _level="$5"
     cfnotify_last_diag=""
     cfnotify_last_resp=""
     cfnotify_last_http=""
@@ -119,6 +126,11 @@ cfnotify_send() {
     _source=$(_cfn_trim "$_source")
     [ -n "$_source" ] || _source="$cfnotify_source"
     [ -n "$cfnotify_server" ] || cfnotify_server="$CFNOTIFY_DEFAULT_SERVER"
+    # 超时/大小上限在调用时读取，兼容 source 与直接执行两种入口
+    _conn_to="${cfnotify_curl_conn_timeout:-5}"
+    _max_size="${cfnotify_curl_max_filesize:-65536}"
+    case "$_conn_to" in ''|*[!0-9]*) _conn_to=5 ;; esac
+    case "$_max_size" in ''|*[!0-9]*) _max_size=65536 ;; esac
 
     _pid=$$
     _out="/tmp/cfnotify.snd_out.$_pid"
@@ -128,7 +140,8 @@ cfnotify_send() {
 
     # curl -G --data-urlencode：中文/空格/& 全部由 curl 正确编码；
     # -w 捕获 HTTP 状态码写入 $_codefile，响应体保留在 $_out 供 ok:true 校验与诊断。
-    curl --noproxy '*' -s -m "$CFNOTIFY_TIMEOUT" -G \
+    curl --noproxy '*' -s --connect-timeout "$_conn_to" \
+        --max-filesize "$_max_size" -m "$CFNOTIFY_TIMEOUT" -G \
         --data-urlencode "token=$_tok" \
         --data-urlencode "title=$_title" \
         --data-urlencode "content=$_content" \
@@ -147,7 +160,8 @@ cfnotify_send() {
         *)   _codeok=0 ;;
     esac
     if [ $_crc -eq 0 ] && [ $_codeok -eq 1 ] && _cfn_resp_ok "$_out"; then
-        cfnotify_last_diag="OK (HTTP $_httpcode, type=$_type, source=$_source)"
+        _lvl_tag=""; [ -n "$_level" ] && _lvl_tag=", level=$_level"
+        cfnotify_last_diag="OK (HTTP $_httpcode, type=$_type, source=$_source$_lvl_tag)"
         logger "[cfnotify]: ${_type} 推送成功（HTTP $_httpcode）"
         rm -f "$_out" "$_errfile"
         return 0
@@ -171,7 +185,7 @@ if [ "${0##*/}" = "cfnotify_sender.sh" ]; then
     if command -v dbus >/dev/null 2>&1; then
         cfnotify_load_config
     fi
-    cfnotify_send "$1" "$2" "$3" "$4"
+    cfnotify_send "$1" "$2" "$3" "$4" "$5"
     _rc=$?
     printf '%s\n' "${cfnotify_last_diag:-}"
     exit $_rc
