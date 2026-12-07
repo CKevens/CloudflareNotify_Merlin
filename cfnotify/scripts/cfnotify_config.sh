@@ -43,7 +43,7 @@ NAME=cfnotify
 LOG_FILE=/tmp/upload/cfnotify_log.txt
 CRON_NAME=cfnotify_watchdog
 
-VERSION=1.2.0
+VERSION=1.2.2
 LOG_MAX_KB=${cfnotify_log_maxkb:-1024}
 
 # 事件状态基线文件（记录上次已知的 WAN/IP 状态，翻转才推送）
@@ -456,8 +456,11 @@ case "$_flag" in
         _sr=$(dbus get cfnotify_send_source 2>/dev/null)
         _lv=$(dbus get cfnotify_send_level 2>/dev/null)
         [ -n "$_ti" ] && cli_send "$_ti" "$_co" "$_ty" "$_sr" "$_lv"
-        dbus remove cfnotify_send_title cfnotify_send_content \
-                    cfnotify_send_type cfnotify_send_source cfnotify_send_level 2>/dev/null
+        # arm380 老 dbus 一次 remove 多键只删第一个，必须分次单键删，
+        # 否则 send_* 残留会导致下次自定义发送重复内容
+        for _k in title content type source level; do
+            dbus remove "cfnotify_send_$_k" 2>/dev/null
+        done
         ;;
     9)  # 临时免打扰：分钟数来自 dbus cfnotify_silence_min（Web 写入）
         http_response "$_id"
@@ -475,7 +478,10 @@ case "$_flag" in
         http_response "$_id"
         : > /tmp/upload/cfnotify_history.log 2>/dev/null
         printf 'ok=0\nfail=0\ndrop=0\n' > /tmp/cfnotify.stats 2>/dev/null
-        dbus set cfnotify_stat_ok=0 cfnotify_stat_fail=0 cfnotify_stat_drop=0 2>/dev/null
+        # arm380 老 dbus 一次 set 多键会把整串写进第一个键，必须分次单键写
+        dbus set cfnotify_stat_ok=0 2>/dev/null
+        dbus set cfnotify_stat_fail=0 2>/dev/null
+        dbus set cfnotify_stat_drop=0 2>/dev/null
         dbg "历史记录与统计已清除"
         ;;
     11) # 立即探测全部事件
