@@ -2,27 +2,40 @@
 # =============================================================================
 # ASUSGO / KoolCenter softcenter installer - cfnotify (CloudflareNotify_Merlin)
 # 遵循官方包形态：base.sh / platform_test / echo_date / /tmp/<module> 暂存目录
-# 面向 NETGEAR RAX50 · Asuswrt-Merlin 386.7_2 (hnd 平台)。
-# 纯脚本插件，无内置二进制、无 Entware / opkg 依赖。
+# 双平台兼容（纯脚本，无内置二进制、无 Entware / opkg 依赖）：
+#   - rogsoft / 386+ / hnd（内核 4.1+，Web API 1.5 代）：RAX50 等
+#   - arm380 / 380.70_0-X7.9.1（内核 2.6.36.4，Web API 1.0 代）：R6400V2 等
+# 保留 .valid=hnd 仅供 rogsoft 1.5 代安装器识别；arm380 离线安装器不校验 .valid。
 # =============================================================================
 
 source /koolshare/scripts/base.sh
 alias echo_date='echo 【$(TZ=UTC-8 date "+%Y年%m月%d日 %H:%M:%S")】:'
 DIR=$(cd $(dirname $0); pwd)
 module=${DIR##*/}
-PLATFORM="hnd"          # 本包为 hnd（博通）平台；qca/mtk/ipq32/ipq64/arm384 需另行发布
 
 exit_install() {
-    echo_date "本插件仅支持 ASUSGO【${PLATFORM}】平台，退出安装！"
+    echo_date "$1"
     rm -rf /tmp/${module}* >/dev/null 2>&1
     exit 1
 }
 
+# 识别软件中心代际，写入 dbus 供 Web 页/脚本参考（仅诊断用，不决定安装）
+detect_center_gen() {
+    local _kv=$(uname -r 2>/dev/null | awk -F. '{print $1$2}')
+    if [ -n "$_kv" ] && [ "$_kv" -ge 400 ] 2>/dev/null; then
+        dbus set ${module}_center_gen="1.5" 2>/dev/null   # rogsoft / hnd
+    else
+        dbus set ${module}_center_gen="1.0" 2>/dev/null   # arm380
+    fi
+}
+
 platform_test() {
-    [ -d "/koolshare" -a -f "/usr/bin/skipd" ] || exit_install
-    [ "$(cat ${DIR}/.valid 2>/dev/null)" = "${PLATFORM}" ] || exit_install
-    # 需要更强校验时可用 nvram get productid 对照机型→平台映射表
-    # 本插件为纯脚本，不依赖特定硬件指令集，hnd 平台即可运行。
+    # 统一前提：必须是 koolshare 软件中心环境
+    [ -d "/koolshare" ] || exit_install "未检测到 /koolshare，非 koolshare 软件中心环境，退出安装！"
+    # skipd 在两代均存在（380 X7.9.1 为 skipd v3）；缺失只告警，纯脚本插件不依赖它
+    [ -f "/usr/bin/skipd" ] || echo_date "警告：未找到 /usr/bin/skipd，仍继续（纯脚本插件不依赖 skipd）"
+    # 不再按 .valid 硬卡平台：本包为纯脚本，hnd 与 arm380 均可运行。
+    detect_center_gen
 }
 
 install_now() {
@@ -79,7 +92,7 @@ install_now() {
     # dbus 默认值：仅空键写入，覆盖安装/升级不清空用户已保存的 Token 与开关
     [ -z "$(dbus get ${module}_enable)" ]     && dbus set ${module}_enable=0
     [ -z "$(dbus get ${module}_token)" ]      && dbus set ${module}_token=
-    [ -z "$(dbus get ${module}_server)" ]     && dbus set ${module}_server="https://ntfy.588816.xyz/send"
+    [ -z "$(dbus get ${module}_server)" ]     && dbus set ${module}_server="https://example.com/send"
     [ -z "$(dbus get ${module}_source)" ]     && dbus set ${module}_source="merlin-router"
     [ -z "$(dbus get ${module}_wan_event)" ]  && dbus set ${module}_wan_event=0
     [ -z "$(dbus get ${module}_ip_event)" ]   && dbus set ${module}_ip_event=0
