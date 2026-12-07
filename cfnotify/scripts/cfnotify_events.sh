@@ -354,7 +354,9 @@ _cfn_mac_in_white() {
 
 check_device_event() {
     [ "${cfnotify_ev_device:-0}" = "1" ] || return 0
-    command -v awk >/dev/null 2>&1 || return 0
+    # 用 type（POSIX 内建）：arm380 busybox ash 无 command 内建（command -v 报 127）
+    # 会让设备上下线检测在该平台被静默跳过。type 在 ash/bash/dash 均可用。
+    type awk >/dev/null 2>&1 || return 0
     _cur=$(_cfn_collect_mac 2>/dev/null)
     _prev=$(cat "$CFN_CLIENTS_FILE" 2>/dev/null)
     printf '%s\n' "$_cur" > "$CFN_CLIENTS_FILE"
