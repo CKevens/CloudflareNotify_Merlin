@@ -36,7 +36,7 @@ CFNOTIFY_DEFAULT_SOURCE="merlin-router"
 CFNOTIFY_TIMEOUT=15
 # v1.1 性能治理：连接超时独立收敛 + 响应体大小上限，避免异常端点拖垮看门狗
 # 实际取值在 cfnotify_send 内读取（source 与直接执行两种入口都能拿到 dbus 值）
-CFNOTIFY_CONN_TIMEOUT=5
+CFNOTIFY_CONN_TIMEOUT=10
 CFNOTIFY_MAX_FILESIZE=65536
 
 cfnotify_server="${cfnotify_server:-$CFNOTIFY_DEFAULT_SERVER}"
@@ -133,9 +133,9 @@ cfnotify_send() {
     [ -n "$_source" ] || _source="$cfnotify_source"
     [ -n "$cfnotify_server" ] || cfnotify_server="$CFNOTIFY_DEFAULT_SERVER"
     # 超时/大小上限在调用时读取，兼容 source 与直接执行两种入口
-    _conn_to="${cfnotify_curl_conn_timeout:-5}"
+    _conn_to="${cfnotify_curl_conn_timeout:-10}"
     _max_size="${cfnotify_curl_max_filesize:-65536}"
-    case "$_conn_to" in ''|*[!0-9]*) _conn_to=5 ;; esac
+    case "$_conn_to" in ''|*[!0-9]*) _conn_to=10 ;; esac
     case "$_max_size" in ''|*[!0-9]*) _max_size=65536 ;; esac
 
     _pid=$$
