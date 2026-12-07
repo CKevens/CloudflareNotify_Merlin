@@ -406,6 +406,19 @@ case "$_flag" in
         ;;
 esac
 
+# arm380 (API 1.0)：applydb.cgi 执行 SystemCmd 时不传参数，操作码由 Web 写入 cfnotify_action。
+# 无有效 flag 时从该键取，并立即清除，避免下次调用重复执行。
+case "$_flag" in
+    1|2|3|4|5|6|7|8|9|10|11) : ;;
+    *)
+        _act=$(dbus get cfnotify_action 2>/dev/null)
+        case "$_act" in
+            1|2|3|4|5|6|7|8|9|10|11) _flag="$_act"; _id="${_id:-0}" ;;
+        esac
+        dbus remove cfnotify_action 2>/dev/null
+        ;;
+esac
+
 case "$_flag" in
     1)  # 提交：配置已由软中心写入 dbus，按开关应用
         http_response "$_id"
