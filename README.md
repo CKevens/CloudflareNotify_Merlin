@@ -1,2 +1,165 @@
 # CloudflareNotify_Merlin
-面向 NETGEAR RAX50 / Asuswrt-Merlin 386.7_2 (ASUSGO softcenter) 的通用推送插件，对接自建 Cloudflare Notify 服务。
+
+面向 **NETGEAR RAX50（Asuswrt-Merlin 386.7_2 + ASUSGO 软件中心，hnd 平台）** 的通用推送插件。把路由器的事件与任意脚本的执行结果，推送到你自建的 [Cloudflare Notify](https://github.com/CKevens/cloudflare-notify) 服务（收件箱 + 企业微信群）。
+
+> 各版本的具体变更见 GitHub Releases；本文件只写介绍 / 原理 / 用法 / 部署。
+
+## 一、介绍
+
+插件本身是一个标准的 ASUSGO softcenter 包，纯脚本实现，不内置任何二进制、不依赖 Entware / opkg。它提供三种推送入口：
+
+- **Web 页手动发送 / 测试通知**：在插件页面填标题、内容即可发一条。
+- **事件触发**：WAN 上线 / 掉线、WAN IP 变化、开机，由内置看门狗每分钟轮询，状态**翻转才推送一次**，不刷屏。
+- **对外发送接口**：任意路由器脚本、cron 任务或事件钩子，都能通过一条命令或 source 一个模块推送消息——这是它作为“通用推送插件”的核心价值。
+
+设计上参考了同固件的 `Cloudflare_Tunnels_Merlin` 的 sender 范式，以及 serverChan 插件的推送配置、触发时机、消息格式与日志反馈机制，并针对 386.7_2 的特点做了适配（详见“兼容性”）。
+
+## 二、原理
+
+```
+路由器事件 / 脚本  ──调用──>  cfnotify_config.sh send   ──┐
+Web 手动发送        ──POST /_api/──>  flag=8              ──┤
+看门狗(check,每分钟)  ──WAN/IP 状态翻转判定──>            ──┼─> cfnotify_sender.sh
+                                                          ──┘        │
+                                              curl -G --data-urlencode
+                                                          │
+                                        https://<端点>/send?token=...
+                                                          ▼
+                              Cloudflare Notify Worker ──> 网页收件箱 + 企业微信群
+```
+
+- **配置单一数据源**：所有配置只存 dbus（`cfnotify_*`），Web 页经 `GET /_api/cfnotify` 读取、`POST /_api/` 写入。
+- **发送双重校验**：`curl -w` 捕获 HTTP 状态码，同时解析响应体 `ok:true`，两级都通过才算送达，杜绝“假成功”。
+- **URL 编码交给 curl**：`--data-urlencode` 处理中文、空格、`&`，不依赖 busybox 的 `od` / `sed`，规避该固件上的历史编码故障。
+- **Token 安全**：Token 只作为请求参数传递，不写持久文件、不回显明文；日志中用“前 4 + 后 4 + 长度”脱敏。
+- **生命周期**：开机由 `/koolshare/init.d/S98cfnotify.sh` 软链以 `start` 调用，注册每分钟看门狗 cron；停止即移除 cron 并关闭开关（软件中心卸载前置检查只读 `*_enable`）。
+
+## 三、用法
+
+### 3.1 配置
+
+软件中心 → Cloudflare Notify → 填写：
+
+| 项 | 说明 |
+|----|------|
+| 启用插件 | 开机自启 + 事件看门狗总开关 |
+| SEND_TOKEN | Cloudflare Notify 的发送密钥，留空不推送 |
+| 发送端点 | 默认 `https://ntfy.588816.xyz/send`；自建服务改填 `https://你的域名/send` |
+| 默认来源标识 | 消息 `source` 字段默认值，如 `merlin-router` |
+| 事件触发 | WAN 上线/掉线、WAN IP 变化、开机通知三个开关 |
+
+填好后先点“提交”，再按需“启动 / 重启”。点“测试通知”，日志显示成功才算送达。
+
+### 3.2 命令行控制
+
+```sh
+/koolshare/scripts/cfnotify_config.sh start|stop|restart|check
+```
+
+- `check`：执行一次看门狗检查（cron 调用；也可手工触发，立即判定一次 WAN/IP 状态）。
+
+### 3.3 对外发送接口（核心）
+
+**方式 A — 单条发送（任意脚本 / cron 最直接）：**
+
+```sh
+/koolshare/scripts/cfnotify_config.sh send "标题" "内容" [类型] [来源]
+```
+
+示例：
+
+```sh
+/koolshare/scripts/cfnotify_config.sh send "备份完成" "已备份 3.2GB。" backupOK nas
+```
+
+**方式 B — source 模块（一个脚本内发多条，省去多次进程启动）：**
+
+```sh
+source /koolshare/scripts/cfnotify_sender.sh
+cfnotify_load_config
+cfnotify_send "磁盘告警" "剩余空间 5%" "alertWARN" "nas"
+echo "$cfnotify_last_diag"   # 成功/失败诊断
+```
+
+- 返回码：`0` 成功 / `1` 失败 / 未配置 Token 视为“无需发送”返回 `0`。
+- 类型（type）任意字符串，建议沿用惯例：`manuINFO`（手动）、`sysINFO`（系统）、`alertWARN`（告警）、`wanONLINE`/`wanOFFLINE`、`ipCHANGED`、`bootNOTIFY`、`backupOK`。
+- 来源（source）省略时用页面配置的默认值。
+
+更多示例见 `examples/`：`send_from_script.sh`（脚本调用）、`wan-event-hook.sh`（零延迟 WAN 事件钩子，可选）。
+
+### 3.4 日志与反馈
+
+- 插件日志：`/tmp/upload/cfnotify_log.txt`，Web 页经 `GET /_temp/cfnotify_log.txt` 读取。
+- 系统日志：每次发送成功/失败均写 `logger`（`[cfnotify]` 前缀）。
+- 页面展示：服务状态徽标、成功/失败计数、最近活动、最近发送结果。
+- 失败诊断含 HTTP 状态码、curl 错误、响应体摘要；Token 无效时附脱敏值供核对。
+
+## 四、部署
+
+1. 从 Releases 下载 `cfnotify.tar.gz`，在路由器 Web 管理页 → 软件中心 → 本地安装，选择该包。
+2. 也可手动安装：
+
+```sh
+scp cfnotify.tar.gz admin@192.168.50.1:/tmp/
+ssh admin@192.168.50.1
+cd /tmp && tar -xzf cfnotify.tar.gz
+sh /tmp/cfnotify/install.sh
+```
+
+3. 安装后在插件页填 SEND_TOKEN，“提交” → “启动” → “测试通知”验证送达。
+4. 卸载：软件中心要求插件处于“关闭”状态，先点“停止”（同时关闭开关），再到软件中心卸载；脚本也可执行 `/koolshare/scripts/uninstall_cfnotify.sh`。
+
+### 源码打包
+
+```sh
+sh build.sh      # 生成 cfnotify.tar.gz（一级目录 cfnotify）
+```
+
+## 五、目录结构
+
+```
+CloudflareNotify_Merlin/
+├── cfnotify/                         # 插件源码（即安装包一级目录）
+│   ├── .valid                        # 平台标记 hnd
+│   ├── version                       # 版本号
+│   ├── config.json.js                # 软件中心元数据
+│   ├── config.json                   # 插件元数据
+│   ├── install.sh                    # 安装入口
+│   ├── uninstall.sh                  # 卸载入口
+│   ├── scripts/
+│   │   ├── cfnotify_config.sh        # 服务/控制/看门狗/对外 send 接口
+│   │   └── cfnotify_sender.sh        # 公共发送模块（可被 source 复用）
+│   ├── webs/Module_cfnotify.asp      # Web 管理页
+│   └── res/icon-cfnotify.png         # 菜单图标
+├── examples/                         # 调用示例
+├── tests/                            # 本机 mock 验证脚本
+└── build.sh                          # 打包脚本
+```
+
+安装到路由器后的落点：
+
+| 源 | 目标 | 说明 |
+|----|------|------|
+| `scripts/*` | `/koolshare/scripts/*` | 服务脚本 + 发送模块 |
+| `webs/*` | `/koolshare/webs/*` | Web 页面 |
+| `res/*` | `/koolshare/res/*` | 图标 |
+| — | `/koolshare/init.d/S98cfnotify.sh` | 软链指向 config.sh，开机自启 |
+| — | `/tmp/upload/cfnotify_log.txt` | 运行日志 |
+| — | `/tmp/cfnotify.wan_state` / `.wan_ip` | 事件状态基线（翻转判定用） |
+
+## 六、兼容性注意事项
+
+1. **仅 hnd 平台**：`.valid` 为 `hnd`，安装时 `platform_test` 校验 `/koolshare` 与 `/usr/bin/skipd`，其他平台（qca/mtk/ipq 等）会拒绝安装。纯脚本逻辑在 386.7_2 的 busybox ash 上验证语法与流程。
+2. **不写 `/opt`、不调用 `opkg`**：与 `Cloudflare_Tunnels_Merlin` 一致的独立包形态，避免 Entware 依赖。
+3. **URL 编码**：必须用 `curl --data-urlencode`，不要用 `od`/`sed` 自行编码（busybox 的 `od -An -tx1` 带地址前缀、`sed` 不支持 `\{n,\}` 区间量词，会导致 401/400）。
+4. **双重校验**：固件的 curl 对 HTTP 401/5xx 默认仍返回 0，必须 `-w` 捕获状态码 + 校验响应体 `ok:true`。
+5. **卸载开关**：停止时务必把 `cfnotify_enable` 置 0——软件中心卸载前置检查只读该 dbus 值，不看进程；本插件无后台进程，靠 cron 运行。
+6. **多插件共用 `/_api/` 与 `/_temp/`**：Web 通信与日志读取遵循官方约定，避免自造接口。
+7. **事件不刷屏**：WAN/IP 首次启用只记录基线、不推送；用户主动“停止”会清基线，避免把停机期间的变化误报为翻转。
+8. **返回按钮**：固件软件中心入口路径不统一，页面优先 `history.back()`，兼容多入口。
+
+## 七、致谢
+
+- ASUSGO / KoolCenter（koolshare）社区：软件中心框架与插件规范。
+- Asuswrt-Merlin 项目：稳定、可扩展的路由器固件基础。
+- `Cloudflare_Tunnels_Merlin` 与 serverChan 插件：实现范式参考。
