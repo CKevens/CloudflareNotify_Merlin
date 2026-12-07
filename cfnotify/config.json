@@ -1,0 +1,26 @@
+{
+    "id": "cfnotify",
+    "module": "cfnotify",
+    "name": "Cloudflare Notify",
+    "display_name": "Cloudflare Notify",
+    "version": "1.0.0",
+    "author": "CKevens",
+    "homepage": "https://github.com/CKevens/CloudflareNotify_Merlin",
+    "category": 2,
+    "category_name": "推送",
+    "description": "通用推送插件：对接自建 Cloudflare Notify 服务，支持 WAN/IP 事件与外部脚本调用推送。",
+    "depends": "0",
+    "depends_desc": "完全独立，纯脚本实现，无需 Entware / opkg",
+    "web_page": "Module_cfnotify.asp",
+    "service_script": "scripts/cfnotify_config.sh",
+    "dbus_prefix": "cfnotify",
+    "dbus": [
+        { "key": "cfnotify_enable",     "default": "0",     "desc": "开机自启与看门狗总开关 0/1" },
+        { "key": "cfnotify_token",      "default": "",      "desc": "通知服务 SEND_TOKEN（敏感）" },
+        { "key": "cfnotify_server",     "default": "https://ntfy.588816.xyz/send", "desc": "发送端点" },
+        { "key": "cfnotify_source",     "default": "merlin-router", "desc": "默认来源标识" },
+        { "key": "cfnotify_wan_event",  "default": "0",     "desc": "WAN 上线/掉线推送开关 0/1" },
+        { "key": "cfnotify_ip_event",   "default": "0",     "desc": "WAN IP 变化推送开关 0/1" },
+        { "key": "cfnotify_boot_event", "default": "0",     "desc": "开机通知开关 0/1" }
+    ]
+}
