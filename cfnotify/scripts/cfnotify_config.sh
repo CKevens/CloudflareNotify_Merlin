@@ -32,7 +32,8 @@ source /koolshare/scripts/base.sh 2>/dev/null
 source /koolshare/scripts/cfnotify_sender.sh 2>/dev/null
 source /koolshare/scripts/cfnotify_filter.sh 2>/dev/null
 source /koolshare/scripts/cfnotify_collect.sh 2>/dev/null
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+source /koolshare/scripts/cfnotify_events.sh 2>/dev/null
+alias echo_date='echo 【$(TZ=UTC-8 date "+%Y年%m月%d日 %H:%M:%S")】:'
 eval $(dbus export cfnotify_ 2>/dev/null)
 
 # http_response 兜底（正常由 base.sh 提供；缺失时保证前端不卡死）
@@ -42,7 +43,7 @@ NAME=cfnotify
 LOG_FILE=/tmp/upload/cfnotify_log.txt
 CRON_NAME=cfnotify_watchdog
 
-VERSION=1.1.0
+VERSION=1.2.0
 LOG_MAX_KB=${cfnotify_log_maxkb:-1024}
 
 # 事件状态基线文件（记录上次已知的 WAN/IP 状态，翻转才推送）
@@ -96,6 +97,11 @@ _cfn_send_wrap() {
         dbus set cfnotify_last_send="$(date '+%F %T') 成功 · $_lvl · $_t · $_ti" 2>/dev/null
         _cfn_history OK "$_lvl" "$_t" "$_src" "$_title_out" "${cfnotify_last_diag}"
         dbg "通知已送达（$_t/$_lvl）：$_ti — ${cfnotify_last_diag}"
+        # 事件驱动：连续失败后恢复 -> 发一条恢复通告（渠道此刻可用）
+        case "$_t" in
+            RESOLVED|sendFAIL) : ;;   # 避免恢复通告自身递归
+            *) type cfn_on_send_result >/dev/null 2>&1 && cfn_on_send_result ok ;;
+        esac
         return 0
     fi
 
@@ -105,6 +111,11 @@ _cfn_send_wrap() {
     dbus set cfnotify_last_send="$(date '+%F %T') 失败 · $_lvl · $_t · ${cfnotify_last_http:-000}" 2>/dev/null
     _cfn_history FAIL "$_lvl" "$_t" "$_src" "$_title_out" "${cfnotify_last_diag}"
     dbg "通知失败（$_t/$_lvl）：$_ti — ${cfnotify_last_diag}"
+    # 事件驱动：连续失败达阈值 -> 尝试推送 sendFAIL（带递归守卫）
+    case "$_t" in
+        sendFAIL) : ;;
+        *) type cfn_on_send_result >/dev/null 2>&1 && cfn_on_send_result fail ;;
+    esac
     return 1
 }
 
@@ -294,7 +305,10 @@ stop_it() {
     dbus set cfnotify_enable=0 2>/dev/null
     cfnotify_enable=0
     # 清除事件基线与告警活跃标记：下次启动重建，避免把停机期间的变化误判为翻转
-    rm -f "$WAN_STATE_FILE" "$WAN_IP_FILE" "$ACTIVE_ALERT_FILE" "$STRIKE_FILE"
+    rm -f "$WAN_STATE_FILE" "$WAN_IP_FILE" "$ACTIVE_ALERT_FILE" "$STRIKE_FILE" \
+          /tmp/cfnotify.probe_ts /tmp/cfnotify.net_state /tmp/cfnotify.gw_state \
+          /tmp/cfnotify.ts_state /tmp/cfnotify.clients /tmp/cfnotify.uptime \
+          /tmp/cfnotify.sendfail_strike /tmp/cfnotify.strike.* /tmp/cfnotify.active.*
     set_state "STOPPED" "服务已停止"
     dbg "服务已停止"
     return 0
@@ -308,6 +322,15 @@ watchdog_check() {
     rotate_log
     if [ "${cfnotify_enable:-0}" = "1" ]; then
         check_wan_event
+        # v1.2 事件检测：轻量每分钟，重量按 probe_every 间隔调度
+        type check_light_events  >/dev/null 2>&1 && {
+            # 性能阈值/uptime 只读 /proc，开销微秒级；采集结果供阈值判定复用
+            if [ "${cfnotify_ev_perf:-0}" = "1" ] && [ "${cfnotify_thr_enable:-0}" = "1" ]; then
+                collect_status >/dev/null 2>&1
+            fi
+            check_light_events
+        }
+        type check_heavy_events  >/dev/null 2>&1 && check_heavy_events
         set_state "RUNNING" "看门狗运行中"
     else
         set_state "STOPPED" "未启用"
@@ -324,6 +347,18 @@ collect_once() {
     return 0
 }
 
+# 立即探测全部事件（忽略 probe_every 间隔），供 CLI probe / Web flag 11 调用
+run_probe() {
+    collect_status >/dev/null 2>&1
+    type check_light_events >/dev/null 2>&1 && check_light_events
+    type check_heavy_events >/dev/null 2>&1 && {
+        printf '0' > /tmp/cfnotify.probe_ts
+        check_heavy_events
+    }
+    dbg "手动探测已完成"
+    return 0
+}
+
 # ---------------------------------------------------------------------------
 # 参数分发
 # ---------------------------------------------------------------------------
@@ -337,6 +372,7 @@ case "$_id" in
     restart) restart_it; exit 0 ;;
     check)   watchdog_check >/dev/null 2>&1; exit 0 ;;
     collect) collect_once; exit 0 ;;
+    probe)   run_probe; echo "事件探测已完成，详见日志与历史"; exit 0 ;;
     send)    cli_send "$2" "$3" "$4" "$5" "$6"; exit $? ;;
     silence)
         _min="$2"; case "$_min" in ''|*[!0-9]*) _min=0 ;; esac
@@ -362,10 +398,10 @@ esac
 
 # 兼容把 flag 直接放在 $1 的软中心实现
 case "$_flag" in
-    1|2|3|4|5|6|7|8|9|10) : ;;
+    1|2|3|4|5|6|7|8|9|10|11) : ;;
     *)
         case "$_id" in
-            1|2|3|4|5|6|7|8|9|10) _flag="$_id"; _id="0" ;;
+            1|2|3|4|5|6|7|8|9|10|11) _flag="$_id"; _id="0" ;;
         esac
         ;;
 esac
@@ -428,6 +464,10 @@ case "$_flag" in
         printf 'ok=0\nfail=0\ndrop=0\n' > /tmp/cfnotify.stats 2>/dev/null
         dbus set cfnotify_stat_ok=0 cfnotify_stat_fail=0 cfnotify_stat_drop=0 2>/dev/null
         dbg "历史记录与统计已清除"
+        ;;
+    11) # 立即探测全部事件
+        http_response "$_id"
+        run_probe
         ;;
     *)  http_response "$_id" ;;
 esac
