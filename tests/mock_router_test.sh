@@ -484,6 +484,18 @@ case "$_snooze" in ''|0) no "无参调用未执行 flag=9($_snooze)";; *) ok "�
 _sil=$(dbus get cfnotify_silence_min 2>/dev/null)
 [ -z "$_sil" ] && ok "flag=9 临时字段已清理" || no "flag=9 临时字段未清理($_sil)"
 
+section "T-M：arm380 真机兼容性回归（防 command -v / 多键 dbus 回潮）"
+# 这几个 BUG 在 x86 mock 上测不出（x86 的 command -v、多键 dbus 都正常），
+# 但在 R6400V2 的 busybox ash 1.25 上：command -v 报 127、多键 dbus set/remove 只处理一个键。
+# 用静态源码扫描守住修复，避免未来改回旧写法。
+_cv=$(grep -rn "command -v" "$SRC/scripts/" 2>/dev/null | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' || true)
+[ -z "$_cv" ] && ok "源码无 command -v 代码行（统一用 type 内建）" || no "发现 command -v 回潮：$_cv"
+_mk=$(grep -rnE "dbus (set|remove) [^\" ]+=[^\" ]+ [^=]+=" "$SRC/scripts/" 2>/dev/null || true)
+[ -z "$_mk" ] && ok "源码无多键 dbus set/remove（arm380 只处理第一个键）" || no "发现多键 dbus 回潮：$_mk"
+# 实机路径：type 门禁必须可用（mock 的 sh 也应支持 type 内建）
+type awk >/dev/null 2>&1 && ok "type 内建可用（设备检测门禁）" || no "type 内建不可用"
+type dbus >/dev/null 2>&1 || true  # dbus 在 PATH 中为外部命令，type 同样可识别
+
 section "汇总"
 echo "PASS=$PASS  FAIL=$FAIL"
 [ "$FAIL" -eq 0 ] && echo "全部通过 ✅" || echo "存在失败 ❌"
