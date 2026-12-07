@@ -23,14 +23,20 @@ stop_and_clean() {
         killall -HUP cron 2>/dev/null || killall -HUP crond 2>/dev/null || true
     fi
 
-    # 2) 清临时状态文件（含事件基线与发送临时文件，防止敏感信息残留）
+    # 2) 清临时状态文件（含事件基线、过滤链状态与发送临时文件，防止敏感信息残留）
     rm -f /tmp/${module}.wan_state /tmp/${module}.wan_ip \
           /tmp/${module}.last_send /tmp/${module}.lastrestart \
-          /tmp/${module}.snd_out.* /tmp/${module}.snd_err.* /tmp/${module}.snd_code.*
+          /tmp/${module}.snd_out.* /tmp/${module}.snd_err.* /tmp/${module}.snd_code.* \
+          /tmp/${module}.fp /tmp/${module}.storm /tmp/${module}.stats \
+          /tmp/${module}.status /tmp/${module}.strike.* /tmp/${module}.active.* \
+          /tmp/upload/${module}_history.log
+    rm -rf /tmp/${module}.lock 2>/dev/null
 
     # 3) 仅删除本插件文件（不删除自身：卸载流程由框架统一收尾）
     rm -f /koolshare/scripts/${module}_config.sh \
           /koolshare/scripts/${module}_sender.sh \
+          /koolshare/scripts/${module}_filter.sh \
+          /koolshare/scripts/${module}_collect.sh \
           /koolshare/webs/Module_${module}.asp \
           /koolshare/init.d/S98${module}.sh \
           /koolshare/init.d/S99${module}.sh \
@@ -43,7 +49,16 @@ stop_and_clean() {
     # 兼容固定列表（dbus list 不可用时兜底）
     for _k in enable token server source wan_event ip_event boot_event \
               status last_act last_send send_ok send_fail version \
-              log_maxkb send_title send_content send_type send_source; do
+              log_maxkb send_title send_content send_type send_source send_level \
+              level_min level_prefix level_map strike_n \
+              digest_enable digest_cron digest_content thr_enable thr_load thr_mem \
+              quiet_enable quiet_from1 quiet_to1 quiet_from2 quiet_to2 quiet_levels \
+              quiet_bypass_src snooze_until maintenance \
+              dedup_win storm_max recovery \
+              hist_enable hist_lines stat_ok stat_fail stat_drop \
+              lock_enable curl_conn_timeout curl_max_filesize \
+              collect_load collect_mem collect_disk collect_clients collect_traffic \
+              mac_watch mac_whitelist silence_min status_cache; do
         dbus remove ${module}_${_k} 2>/dev/null
     done
     dbus remove /koolshare/${module}_description 2>/dev/null
