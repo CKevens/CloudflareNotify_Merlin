@@ -132,7 +132,7 @@ install_now() {
     [ -z "$(dbus get ${module}_stat_drop)" ]    && dbus set ${module}_stat_drop=0
     # 性能与采集
     [ -z "$(dbus get ${module}_lock_enable)" ]  && dbus set ${module}_lock_enable=1
-    [ -z "$(dbus get ${module}_curl_conn_timeout)" ] && dbus set ${module}_curl_conn_timeout=5
+    [ -z "$(dbus get ${module}_curl_conn_timeout)" ] && dbus set ${module}_curl_conn_timeout=10
     [ -z "$(dbus get ${module}_curl_max_filesize)" ] && dbus set ${module}_curl_max_filesize=65536
     [ -z "$(dbus get ${module}_collect_load)" ]  && dbus set ${module}_collect_load=1
     [ -z "$(dbus get ${module}_collect_mem)" ]   && dbus set ${module}_collect_mem=1
