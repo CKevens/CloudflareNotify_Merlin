@@ -17,7 +17,7 @@
 #
 # 配置来源（dbus 单一数据源，由 Web 页写入）：
 #   cfnotify_token   = 服务 SEND_TOKEN（敏感，留空则跳过发送并返回 0）
-#   cfnotify_server  = 发送端点，默认 https://ntfy.588816.xyz/send
+#   cfnotify_server  = 发送端点，默认 https://example.com/send
 #   cfnotify_source  = 默认来源标识，默认 merlin-router
 # source / type 未在参数给出时回退到配置值 / 默认值。
 #
@@ -31,7 +31,7 @@
 # =============================================================================
 
 # 默认值（可被 cfnotify_load_config 覆盖）
-CFNOTIFY_DEFAULT_SERVER="https://ntfy.588816.xyz/send"
+CFNOTIFY_DEFAULT_SERVER="https://example.com/send"
 CFNOTIFY_DEFAULT_SOURCE="merlin-router"
 CFNOTIFY_TIMEOUT=15
 # v1.1 性能治理：连接超时独立收敛 + 响应体大小上限，避免异常端点拖垮看门狗
@@ -122,6 +122,12 @@ cfnotify_send() {
         cfnotify_last_diag="未配置 SEND_TOKEN，跳过发送"
         return 0
     fi
+    # 脱敏占位端点不是真实服务：未填写自己的端点前不发包，避免误投到保留域名
+    case "$cfnotify_server" in
+        *example.com*|*你的域名*|*your-domain*)
+            cfnotify_last_diag="发送端点仍是示例占位符，未配置真实端点，跳过发送"
+            return 0 ;;
+    esac
     [ -n "$_type" ] || _type="manuINFO"
     _source=$(_cfn_trim "$_source")
     [ -n "$_source" ] || _source="$cfnotify_source"
