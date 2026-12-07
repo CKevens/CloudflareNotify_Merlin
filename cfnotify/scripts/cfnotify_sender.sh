@@ -188,7 +188,9 @@ cfnotify_send() {
 # 直接执行入口：从位置参数发送（不做 dbus 读取，除非环境已导出变量）
 if [ "${0##*/}" = "cfnotify_sender.sh" ]; then
     # 尝试从 dbus 载入（若可用），使直接执行也能拿到 token
-    if command -v dbus >/dev/null 2>&1; then
+    # 用 type（POSIX 内建）：arm380 busybox ash 无 command 内建（command -v 报 127），
+    # 会导致直接 CLI 执行时永远读不到 dbus token。type 在 ash/bash/dash 均可用。
+    if type dbus >/dev/null 2>&1; then
         cfnotify_load_config
     fi
     cfnotify_send "$1" "$2" "$3" "$4" "$5"
