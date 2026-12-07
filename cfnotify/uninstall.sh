@@ -6,7 +6,7 @@
 # =============================================================================
 
 # 不依赖 base.sh 的 echo_date alias：非交互 shell 中 alias 默认不展开
-echo_date() { echo "【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:" "$*"; }
+echo_date() { echo "【$(TZ=UTC-8 date "+%Y年%m月%d日 %H:%M:%S")】:" "$*"; }
 module=cfnotify
 
 stop_and_clean() {
@@ -29,6 +29,9 @@ stop_and_clean() {
           /tmp/${module}.snd_out.* /tmp/${module}.snd_err.* /tmp/${module}.snd_code.* \
           /tmp/${module}.fp /tmp/${module}.storm /tmp/${module}.stats \
           /tmp/${module}.status /tmp/${module}.strike.* /tmp/${module}.active.* \
+          /tmp/${module}.probe_ts /tmp/${module}.net_state /tmp/${module}.gw_state \
+          /tmp/${module}.ts_state /tmp/${module}.clients /tmp/${module}.uptime \
+          /tmp/${module}.sendfail_strike \
           /tmp/upload/${module}_history.log
     rm -rf /tmp/${module}.lock 2>/dev/null
 
@@ -37,6 +40,7 @@ stop_and_clean() {
           /koolshare/scripts/${module}_sender.sh \
           /koolshare/scripts/${module}_filter.sh \
           /koolshare/scripts/${module}_collect.sh \
+          /koolshare/scripts/${module}_events.sh \
           /koolshare/webs/Module_${module}.asp \
           /koolshare/init.d/S98${module}.sh \
           /koolshare/init.d/S99${module}.sh \
@@ -58,7 +62,9 @@ stop_and_clean() {
               hist_enable hist_lines stat_ok stat_fail stat_drop \
               lock_enable curl_conn_timeout curl_max_filesize \
               collect_load collect_mem collect_disk collect_clients collect_traffic \
-              mac_watch mac_whitelist silence_min status_cache; do
+              ev_net ev_gateway ev_device ev_perf ev_tailscale ev_sendfail ev_reboot \
+              probe_every ping_target ping_count thr_n thr_disk sendfail_n \
+              mac_watch mac_whitelist ts_bin silence_min status_cache; do
         dbus remove ${module}_${_k} 2>/dev/null
     done
     dbus remove /koolshare/${module}_description 2>/dev/null
