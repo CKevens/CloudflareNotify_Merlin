@@ -45,7 +45,11 @@ install_now() {
           /koolshare/res/icon-${module}.png \
           /tmp/${module}.wan_state /tmp/${module}.wan_ip \
           /tmp/${module}.last_send /tmp/${module}.lastrestart \
-          /tmp/${module}.snd_out.* /tmp/${module}.snd_err.* /tmp/${module}.snd_code.*
+          /tmp/${module}.snd_out.* /tmp/${module}.snd_err.* /tmp/${module}.snd_code.* \
+          /tmp/${module}.fp /tmp/${module}.storm /tmp/${module}.stats \
+          /tmp/${module}.status /tmp/${module}.strike.* /tmp/${module}.active.* \
+          /tmp/upload/${module}_history.log
+    rm -rf /tmp/${module}.lock 2>/dev/null
     cru d ${module}_watchdog 2>/dev/null
     cru d ${module}-watchdog 2>/dev/null
     sed -i '/${module}_watchdog/d; /${module}-watchdog/d' \
@@ -79,6 +83,46 @@ install_now() {
     [ -z "$(dbus get ${module}_boot_event)" ] && dbus set ${module}_boot_event=0
     [ -z "$(dbus get ${module}_send_ok)" ]    && dbus set ${module}_send_ok=0
     [ -z "$(dbus get ${module}_send_fail)" ]  && dbus set ${module}_send_fail=0
+
+    # v1.1 新增默认键（仅空键写入，升级不清空用户已保存配置）
+    # 级别与映射
+    [ -z "$(dbus get ${module}_level_min)" ]   && dbus set ${module}_level_min=P4
+    [ -z "$(dbus get ${module}_level_prefix)" ]&& dbus set ${module}_level_prefix=1
+    [ -z "$(dbus get ${module}_level_map)" ]   && dbus set ${module}_level_map=
+    # 触发与阈值
+    [ -z "$(dbus get ${module}_strike_n)" ]    && dbus set ${module}_strike_n=3
+    [ -z "$(dbus get ${module}_digest_enable)" ]&& dbus set ${module}_digest_enable=0
+    [ -z "$(dbus get ${module}_digest_cron)" ]  && dbus set ${module}_digest_cron='0 8 * * *'
+    [ -z "$(dbus get ${module}_digest_content)" ]&& dbus set ${module}_digest_content=summary
+    [ -z "$(dbus get ${module}_thr_enable)" ]   && dbus set ${module}_thr_enable=0
+    [ -z "$(dbus get ${module}_thr_load)" ]     && dbus set ${module}_thr_load=2.0
+    [ -z "$(dbus get ${module}_thr_mem)" ]      && dbus set ${module}_thr_mem=90
+    # 静默
+    [ -z "$(dbus get ${module}_quiet_enable)" ] && dbus set ${module}_quiet_enable=0
+    [ -z "$(dbus get ${module}_quiet_from1)" ]  && dbus set ${module}_quiet_from1=23:00
+    [ -z "$(dbus get ${module}_quiet_to1)" ]    && dbus set ${module}_quiet_to1=07:00
+    [ -z "$(dbus get ${module}_quiet_levels)" ] && dbus set ${module}_quiet_levels=P3,P4
+    [ -z "$(dbus get ${module}_snooze_until)" ] && dbus set ${module}_snooze_until=0
+    [ -z "$(dbus get ${module}_maintenance)" ]  && dbus set ${module}_maintenance=0
+    # 去重/抑制/恢复
+    [ -z "$(dbus get ${module}_dedup_win)" ]    && dbus set ${module}_dedup_win=300
+    [ -z "$(dbus get ${module}_storm_max)" ]    && dbus set ${module}_storm_max=10
+    [ -z "$(dbus get ${module}_recovery)" ]     && dbus set ${module}_recovery=1
+    # 历史与统计
+    [ -z "$(dbus get ${module}_hist_enable)" ]  && dbus set ${module}_hist_enable=1
+    [ -z "$(dbus get ${module}_hist_lines)" ]   && dbus set ${module}_hist_lines=200
+    [ -z "$(dbus get ${module}_stat_ok)" ]      && dbus set ${module}_stat_ok=0
+    [ -z "$(dbus get ${module}_stat_fail)" ]    && dbus set ${module}_stat_fail=0
+    [ -z "$(dbus get ${module}_stat_drop)" ]    && dbus set ${module}_stat_drop=0
+    # 性能与采集
+    [ -z "$(dbus get ${module}_lock_enable)" ]  && dbus set ${module}_lock_enable=1
+    [ -z "$(dbus get ${module}_curl_conn_timeout)" ] && dbus set ${module}_curl_conn_timeout=5
+    [ -z "$(dbus get ${module}_curl_max_filesize)" ] && dbus set ${module}_curl_max_filesize=65536
+    [ -z "$(dbus get ${module}_collect_load)" ]  && dbus set ${module}_collect_load=1
+    [ -z "$(dbus get ${module}_collect_mem)" ]   && dbus set ${module}_collect_mem=1
+    [ -z "$(dbus get ${module}_collect_disk)" ]  && dbus set ${module}_collect_disk=0
+    [ -z "$(dbus get ${module}_collect_clients)" ]&& dbus set ${module}_collect_clients=0
+    [ -z "$(dbus get ${module}_collect_traffic)" ]&& dbus set ${module}_collect_traffic=0
 
     # 清理历史脏值：Token 为字符串，不含空白/控制字符。复制粘贴常带换行或首尾空格，
     # 被固件 httpdb 原样写进 /_api/ 响应会导致前端 JSON.parse "Bad control character"。
